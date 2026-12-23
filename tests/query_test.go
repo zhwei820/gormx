@@ -583,7 +583,13 @@ func TestNot(t *testing.T) {
 
 	q, spy = dry()
 	q.Where(gorm.Not(gorm.Match(User{Name: "jinzhu", Age: 18}))).First(ctx)
-	if !regexp.MustCompile("SELECT \\* FROM .*users.* WHERE .*users.*..*name.* <> .+ AND .*users.*..*age.* <> .+").MatchString(spy.SQL()) {
+	if !regexp.MustCompile("SELECT \\* FROM .*users.* WHERE NOT \\(.*users.*..*name.* = .+ AND .*users.*..*age.* = .+\\)").MatchString(spy.SQL()) {
+		t.Fatalf("Build NOT condition, but got %v", spy.SQL())
+	}
+
+	q, spy = dry()
+	q.Where(gorm.Not(UserCols.Name.Eq("jinzhu"), UserCols.Age.Eq(18))).First(ctx)
+	if !regexp.MustCompile("SELECT \\* FROM .*users.* WHERE NOT \\(.*users.*..*name.* = .+ AND .*users.*..*age.* = .+\\)").MatchString(spy.SQL()) {
 		t.Fatalf("Build NOT condition, but got %v", spy.SQL())
 	}
 
@@ -650,7 +656,7 @@ func TestNotWithAllFields(t *testing.T) {
 
 	q, spy = dry()
 	q.Where(gorm.Not(gorm.Match(User{Name: "jinzhu", Age: 18}))).First(ctx)
-	if !regexp.MustCompile(userQuery + "WHERE .*users.*..*name.* <> .+ AND .*users.*..*age.* <> .+").MatchString(spy.SQL()) {
+	if !regexp.MustCompile(userQuery + "WHERE NOT \\(.*users.*..*name.* = .+ AND .*users.*..*age.* = .+\\)").MatchString(spy.SQL()) {
 		t.Fatalf("Build NOT condition, but got %v", spy.SQL())
 	}
 }

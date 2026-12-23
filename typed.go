@@ -200,28 +200,40 @@ func (f Field[M, V]) cond(build func(col clause.Column, val func(V) any) clause.
 
 // Eq is `f = v`; a nil v is `f IS NULL`.
 func (f Field[M, V]) Eq(v V) Cond[M] {
-	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Eq{Column: col, Value: val(v)} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression {
+		return clause.Eq{Column: col, Value: val(v)}
+	})
 }
 
 // Neq is `f <> v`; a nil v is `f IS NOT NULL`.
 func (f Field[M, V]) Neq(v V) Cond[M] {
-	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Neq{Column: col, Value: val(v)} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression {
+		return clause.Neq{Column: col, Value: val(v)}
+	})
 }
 
 func (f Field[M, V]) Gt(v V) Cond[M] {
-	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Gt{Column: col, Value: val(v)} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression {
+		return clause.Gt{Column: col, Value: val(v)}
+	})
 }
 
 func (f Field[M, V]) Gte(v V) Cond[M] {
-	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Gte{Column: col, Value: val(v)} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression {
+		return clause.Gte{Column: col, Value: val(v)}
+	})
 }
 
 func (f Field[M, V]) Lt(v V) Cond[M] {
-	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Lt{Column: col, Value: val(v)} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression {
+		return clause.Lt{Column: col, Value: val(v)}
+	})
 }
 
 func (f Field[M, V]) Lte(v V) Cond[M] {
-	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Lte{Column: col, Value: val(v)} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression {
+		return clause.Lte{Column: col, Value: val(v)}
+	})
 }
 
 func (f Field[M, V]) Between(lo, hi V) Cond[M] {
@@ -232,7 +244,9 @@ func (f Field[M, V]) Between(lo, hi V) Cond[M] {
 
 // In is `f IN (vs...)`; with no values it matches nothing.
 func (f Field[M, V]) In(vs ...V) Cond[M] {
-	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.IN{Column: col, Values: mapAny(vs, val)} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression {
+		return clause.IN{Column: col, Values: mapAny(vs, val)}
+	})
 }
 
 func (f Field[M, V]) NotIn(vs ...V) Cond[M] {
@@ -267,7 +281,9 @@ func toAny[V any](vs []V) []any {
 
 // Like is `f LIKE pattern`.
 func Like[M any, V ~string](f Field[M, V], pattern V) Cond[M] {
-	return f.cond(func(col clause.Column, _ func(V) any) clause.Expression { return clause.Like{Column: col, Value: pattern} })
+	return f.cond(func(col clause.Column, _ func(V) any) clause.Expression {
+		return clause.Like{Column: col, Value: pattern}
+	})
 }
 
 // NotLike is `f NOT LIKE pattern`.

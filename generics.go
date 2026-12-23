@@ -80,7 +80,8 @@ func (q Query[M]) applyOn(ctx context.Context, shared bool) *DB {
 		db = db.getInstance()
 		db.Statement.Context = ctx
 	} else {
-		db = db.Session(&Session{Context: ctx}).getInstance()
+		// clone == 1: db starts new statements; its own may be a running one, e.g. in hooks
+		db = db.Session(&Session{Context: ctx, NewDB: db.clone == 1}).getInstance()
 	}
 
 	for _, op := range q.ops {
@@ -105,7 +106,6 @@ func columnNames[M any](r resolver, cols []Column[M]) []string {
 	return names
 }
 
-// Raw runs sql when a finisher is called; chain methods other than finishers do not apply to it.
 // Raw runs sql as the query; conditions, ordering and limits added after Raw are an error, as they would be ignored.
 func (e Entry[M]) Raw(sql string, values ...any) Query[M] {
 	return e.with(func(db *DB) *DB {

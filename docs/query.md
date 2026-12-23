@@ -290,7 +290,7 @@ users, err := gorm.G[User](db).Where(UserName.NotIn("jinzhu", "jinzhu 2")).Find(
 
 // Struct
 user, err := gorm.G[User](db).Where(gorm.Not(gorm.Match(User{Name: "jinzhu", Age: 18}))).First(ctx)
-// SELECT * FROM `users` WHERE (`users`.`name` <> "jinzhu" AND `users`.`age` <> 18) ORDER BY `users`.`id` LIMIT 1
+// SELECT * FROM `users` WHERE NOT (`users`.`name` = "jinzhu" AND `users`.`age` = 18) ORDER BY `users`.`id` LIMIT 1
 
 // 不在主键切片中
 user, err := gorm.G[User](db).Where(gorm.Not(gorm.PK[User](1, 2, 3))).First(ctx)
