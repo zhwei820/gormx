@@ -9,9 +9,13 @@ func init() {
 		Select:   (*DB).selectFields,
 		Omit:     (*DB).omit,
 		Unscoped: (*DB).unscoped,
+		Offset:   (*DB).offset,
 		Preload:  (*DB).preload,
 		Find:     (*DB).find,
+		Take:     (*DB).take,
+		Count:    (*DB).count,
 		Create:   (*DB).create,
+		Updates:  (*DB).updates,
 		Delete:   (*DB).delete,
 	})
 }

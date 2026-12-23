@@ -8,9 +8,13 @@ type Ops[D any] struct {
 	Select   func(db D, query any, args ...any) D
 	Omit     func(db D, columns ...string) D
 	Unscoped func(db D) D
+	Offset   func(db D, offset int) D
 	Preload  func(db D, query string, args ...any) D
 	Find     func(db D, dest any, conds ...any) D
+	Take     func(db D, dest any, conds ...any) D
+	Count    func(db D, count *int64) D
 	Create   func(db D, value any) D
+	Updates  func(db D, values any) D
 	Delete   func(db D, value any, conds ...any) D
 }
 
