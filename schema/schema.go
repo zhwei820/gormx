@@ -147,7 +147,11 @@ func ParseWithSpecialTableName(dest any, cacheStore *Cache, namer Namer, special
 
 	if modelType.Kind() != reflect.Struct {
 		if modelType.Kind() == reflect.Interface {
-			modelType = reflect.Indirect(reflect.ValueOf(dest)).Elem().Type()
+			elem := reflect.Indirect(reflect.ValueOf(dest)).Elem()
+			if !elem.IsValid() {
+				return nil, fmt.Errorf("%w: %+v", ErrUnsupportedDataType, dest)
+			}
+			modelType = elem.Type()
 		}
 
 		for modelType.Kind() == reflect.Slice || modelType.Kind() == reflect.Array || modelType.Kind() == reflect.Ptr {

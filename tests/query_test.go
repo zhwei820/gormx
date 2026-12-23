@@ -1549,8 +1549,6 @@ func TestQueryError(t *testing.T) {
 }
 
 func TestQueryErrorScanIntoInterface(t *testing.T) {
-	t.Skip("TODO(api): ScanInto[interface{}] on G[interface{}] panics in schema.Parse (reflect.Value.Type on zero Value, " +
-		"because Model(new(interface{})) is parsed) instead of returning gorm.ErrModelValueRequired")
 	ctx := context.Background()
 	_, err := gorm.ScanInto[interface{}](ctx, gorm.G[interface{}](DB).Table("ps").Clauses(clause.Eq{Column: clause.Column{
 		Table: clause.CurrentTable, Name: clause.PrimaryKey,

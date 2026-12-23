@@ -160,6 +160,47 @@ func TestSerializer(t *testing.T) {
 	}
 }
 
+func TestSerializerTypedConditionsAndSets(t *testing.T) {
+	schema.RegisterSerializer("custom", NewCustomSerializer("hello"))
+	DB.Migrator().DropTable(adaptorSerializerModel(&SerializerStruct{}))
+	if err := DB.Migrator().AutoMigrate(adaptorSerializerModel(&SerializerStruct{})); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	ctx := context.Background()
+	job := Job{Title: "programmer", Number: 9920, Location: "Kenmawr"}
+	data := SerializerStruct{Name: []byte("typed"), EncryptedString: "pass", JobInfo: job, CustomSerializerString: "world"}
+	if err := gorm.G[SerializerStruct](DB).Create(ctx, &data); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	for name, cond := range map[string]gorm.Cond[SerializerStruct]{
+		"Eq encrypted": serializerEncryptedString.Eq("pass"),
+		"In encrypted": serializerEncryptedString.In("nope", "pass"),
+		"Eq json":      serializerJobInfo.Eq(job),
+		"Eq custom":    serializerCustomSerializerString.Eq("world"),
+	} {
+		if got, err := gorm.G[SerializerStruct](DB).Where(cond).First(ctx); err != nil || got.ID != data.ID {
+			t.Errorf("%s: should find the row through the serialized value, got %v (err %v)", name, got.ID, err)
+		}
+	}
+
+	job.Title = "manager"
+	if _, err := gorm.G[SerializerStruct](DB).Where(gorm.PK[SerializerStruct](data.ID)).Update(ctx,
+		serializerEncryptedString.Set("secret"), serializerJobInfo.Set(job)); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	var raw string
+	DB.Raw("SELECT encrypted_string FROM serializer_structs WHERE id = ?", data.ID).Scan(&raw)
+	if raw != "hellosecret" {
+		t.Errorf("Set should write the serialized value, got %q", raw)
+	}
+	got, err := gorm.G[SerializerStruct](DB).Where(gorm.PK[SerializerStruct](data.ID)).First(ctx)
+	if err != nil || got.EncryptedString != "secret" || got.JobInfo.Title != "manager" {
+		t.Errorf("should read back the updated values, got %+v (err %v)", got, err)
+	}
+}
+
 func TestSerializerZeroValue(t *testing.T) {
 	schema.RegisterSerializer("custom", NewCustomSerializer("hello"))
 	DB.Migrator().DropTable(adaptorSerializerModel(&SerializerStruct{}))
@@ -191,7 +232,6 @@ func TestSerializerZeroValue(t *testing.T) {
 }
 
 func TestSerializerAssignFirstOrCreate(t *testing.T) {
-	t.Skip("TODO(api): Assign values for serializer fields are not serialized when FirstOrCreate updates an existing row (Updates(map) binds the raw map/struct: \"converting argument $1 type: unsupported type map[string]interface {}\")")
 	schema.RegisterSerializer("custom", NewCustomSerializer("hello"))
 	DB.Migrator().DropTable(adaptorSerializerModel(&SerializerStruct{}))
 	if err := DB.Migrator().AutoMigrate(adaptorSerializerModel(&SerializerStruct{})); err != nil {

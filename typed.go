@@ -110,6 +110,25 @@ func (db *DB) schemaOf(model reflect.Type) (*schema.Schema, error) {
 	return schema.Parse(reflect.New(model).Interface(), &db.cacheStore.schemas, db.NamingStrategy)
 }
 
+// value is v as bound to c's column: a field with a serializer binds its serialized form, as a struct value would.
+func (r resolver) value(c colRef, v any) any {
+	f := r.field(c)
+	if f == nil || f.Serializer == nil {
+		return v
+	}
+	if rv := reflect.ValueOf(v); !rv.IsValid() || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
+		return v
+	}
+	ctx := r.db.Statement.Context
+	model := reflect.New(c.model).Elem()
+	if err := f.Set(ctx, model, v); err != nil {
+		r.db.AddError(err)
+		return v
+	}
+	sv, _ := f.ValueOf(ctx, model)
+	return sv
+}
+
 func (r resolver) field(c colRef) *schema.Field {
 	s, err := r.db.schemaOf(c.model)
 	if err != nil {
@@ -173,59 +192,69 @@ func exprs[M any](r resolver, conds []Cond[M]) []clause.Expression {
 	return out
 }
 
-func (f Field[M, V]) cond(build func(col clause.Column) clause.Expression) Cond[M] {
-	return Cond[M]{build: func(r resolver) clause.Expression { return build(r.column(f.ref)) }}
+func (f Field[M, V]) cond(build func(col clause.Column, val func(V) any) clause.Expression) Cond[M] {
+	return Cond[M]{build: func(r resolver) clause.Expression {
+		return build(r.column(f.ref), func(v V) any { return r.value(f.ref, v) })
+	}}
 }
 
 // Eq is `f = v`; a nil v is `f IS NULL`.
 func (f Field[M, V]) Eq(v V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.Eq{Column: col, Value: v} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Eq{Column: col, Value: val(v)} })
 }
 
 // Neq is `f <> v`; a nil v is `f IS NOT NULL`.
 func (f Field[M, V]) Neq(v V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.Neq{Column: col, Value: v} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Neq{Column: col, Value: val(v)} })
 }
 
 func (f Field[M, V]) Gt(v V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.Gt{Column: col, Value: v} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Gt{Column: col, Value: val(v)} })
 }
 
 func (f Field[M, V]) Gte(v V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.Gte{Column: col, Value: v} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Gte{Column: col, Value: val(v)} })
 }
 
 func (f Field[M, V]) Lt(v V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.Lt{Column: col, Value: v} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Lt{Column: col, Value: val(v)} })
 }
 
 func (f Field[M, V]) Lte(v V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.Lte{Column: col, Value: v} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.Lte{Column: col, Value: val(v)} })
 }
 
 func (f Field[M, V]) Between(lo, hi V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression {
-		return clause.Expr{SQL: "? BETWEEN ? AND ?", Vars: []any{col, lo, hi}}
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression {
+		return clause.Expr{SQL: "? BETWEEN ? AND ?", Vars: []any{col, val(lo), val(hi)}}
 	})
 }
 
 // In is `f IN (vs...)`; with no values it matches nothing.
 func (f Field[M, V]) In(vs ...V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.IN{Column: col, Values: toAny(vs)} })
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression { return clause.IN{Column: col, Values: mapAny(vs, val)} })
 }
 
 func (f Field[M, V]) NotIn(vs ...V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression {
-		return clause.Not(clause.IN{Column: col, Values: toAny(vs)})
+	return f.cond(func(col clause.Column, val func(V) any) clause.Expression {
+		return clause.Not(clause.IN{Column: col, Values: mapAny(vs, val)})
 	})
 }
 
 func (f Field[M, V]) IsNull() Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.Eq{Column: col, Value: nil} })
+	return f.cond(func(col clause.Column, _ func(V) any) clause.Expression { return clause.Eq{Column: col, Value: nil} })
 }
 
 func (f Field[M, V]) IsNotNull() Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.Neq{Column: col, Value: nil} })
+	return f.cond(func(col clause.Column, _ func(V) any) clause.Expression { return clause.Neq{Column: col, Value: nil} })
+}
+
+func mapAny[V any](vs []V, f func(V) any) []any {
+	out := make([]any, len(vs))
+	for i, v := range vs {
+		out[i] = f(v)
+	}
+	return out
 }
 
 func toAny[V any](vs []V) []any {
@@ -238,12 +267,12 @@ func toAny[V any](vs []V) []any {
 
 // Like is `f LIKE pattern`.
 func Like[M any, V ~string](f Field[M, V], pattern V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression { return clause.Like{Column: col, Value: pattern} })
+	return f.cond(func(col clause.Column, _ func(V) any) clause.Expression { return clause.Like{Column: col, Value: pattern} })
 }
 
 // NotLike is `f NOT LIKE pattern`.
 func NotLike[M any, V ~string](f Field[M, V], pattern V) Cond[M] {
-	return f.cond(func(col clause.Column) clause.Expression {
+	return f.cond(func(col clause.Column, _ func(V) any) clause.Expression {
 		return clause.Not(clause.Like{Column: col, Value: pattern})
 	})
 }
@@ -288,9 +317,19 @@ func Or[M any](conds ...Cond[M]) Cond[M] {
 	}}
 }
 
-// Not negates the conjunction of conds.
+// Not negates the conjunction of conds: Not(a, b) is NOT (a AND b).
 func Not[M any](conds ...Cond[M]) Cond[M] {
-	return Cond[M]{build: func(r resolver) clause.Expression { return clause.Not(exprs(r, conds)...) }}
+	return Cond[M]{build: func(r resolver) clause.Expression {
+		e := clause.And(exprs(r, conds)...)
+		if and, ok := e.(clause.AndConditions); ok && len(and.Exprs) > 1 {
+			// clause.Not would negate each condition separately
+			return clause.NotConditions{Exprs: []clause.Expression{and}}
+		}
+		if e == nil {
+			return nil
+		}
+		return clause.Not(e)
+	}}
 }
 
 // SQL is a raw SQL condition with the same placeholders, named arguments and subqueries as WhereRaw.
@@ -345,7 +384,7 @@ type Assign[M any] struct {
 // Set assigns v to f.
 func (f Field[M, V]) Set(v V) Assign[M] {
 	return Assign[M]{set: func(r resolver) clause.Assignment {
-		return clause.Assignment{Column: clause.Column{Name: r.name(f.ref)}, Value: v}
+		return clause.Assignment{Column: clause.Column{Name: r.name(f.ref)}, Value: r.value(f.ref, v)}
 	}}
 }
 

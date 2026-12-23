@@ -69,23 +69,32 @@ func (q Query[M]) withResolver(f func(db *DB, r resolver) *DB) Query[M] {
 }
 
 func (q Query[M]) apply(ctx context.Context) *DB {
+	return q.applyOn(ctx, q.db.DryRun)
+}
+
+// applyOn builds the statement on a copy of q.db, keeping what was set on it (Table, Clauses, Limit, Set ...).
+// shared builds on q.db's own statement instead, so that ToSQL can read it back.
+func (q Query[M]) applyOn(ctx context.Context, shared bool) *DB {
 	db := q.db
-	if db.DryRun {
-		// no new session: ToSQL reads the statement of the *DB it passed in
+	if shared {
 		db = db.getInstance()
 		db.Statement.Context = ctx
 	} else {
-		db = db.Session(&Session{NewDB: true, Context: ctx}).getInstance()
+		db = db.Session(&Session{Context: ctx}).getInstance()
 	}
 
 	for _, op := range q.ops {
 		db = op(db)
 	}
+	if db.Statement.SQL.Len() > 0 && len(db.Statement.Clauses) > 0 {
+		db.AddError(errors.New("gorm: clauses added to a Raw query are ignored; write them into its SQL"))
+	}
 	return db
 }
 
+// getInstance builds q as a subquery, never on a shared statement.
 func (q Query[M]) getInstance() *DB {
-	return q.apply(context.Background()).model(new(M)).getInstance()
+	return q.applyOn(context.Background(), false).model(new(M)).getInstance()
 }
 
 func columnNames[M any](r resolver, cols []Column[M]) []string {
@@ -97,10 +106,16 @@ func columnNames[M any](r resolver, cols []Column[M]) []string {
 }
 
 // Raw runs sql when a finisher is called; chain methods other than finishers do not apply to it.
+// Raw runs sql as the query; conditions, ordering and limits added after Raw are an error, as they would be ignored.
 func (e Entry[M]) Raw(sql string, values ...any) Query[M] {
 	return e.with(func(db *DB) *DB {
 		return db.model(new(M)).Raw(sql, values...)
 	})
+}
+
+// SkipHooks skips model hooks and automatic time tracking, e.g. for Create.
+func (e Entry[M]) SkipHooks() Entry[M] {
+	return Entry[M]{e.Query.SkipHooks()}
 }
 
 // Exec executes raw sql.
@@ -416,7 +431,7 @@ func (q Query[M]) Update(ctx context.Context, sets ...Assign[M]) (rowsAffected i
 
 // Updates updates the non-zero fields of t on matching rows.
 func (q Query[M]) Updates(ctx context.Context, t M) (rowsAffected int, err error) {
-	res := q.apply(ctx).updates(t)
+	res := q.apply(ctx).model(new(M)).updates(t)
 	return int(res.RowsAffected), res.Error
 }
 
