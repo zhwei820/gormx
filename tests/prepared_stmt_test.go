@@ -1,5 +1,3 @@
-//go:build legacy
-
 package tests_test
 
 import (
@@ -22,40 +20,36 @@ func TestPreparedStmt(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	txCtx := tx.WithContext(ctx)
-
 	user := *GetUser("prepared_stmt", Config{})
 
-	txCtx.Create(&user)
+	gorm.G[User](tx).Create(ctx, &user)
 
-	var result1 User
-	if err := txCtx.Find(&result1, user.ID).Error; err != nil {
+	if _, err := gorm.G[User](tx).Where(gorm.PK[User](user.ID)).Find(ctx); err != nil {
 		t.Fatalf("no error should happen but got %v", err)
 	}
 
 	time.Sleep(time.Second)
 
-	var result2 User
-	if err := tx.Find(&result2, user.ID).Error; err != nil {
+	if _, err := gorm.G[User](tx).Where(gorm.PK[User](user.ID)).Find(context.Background()); err != nil {
 		t.Fatalf("no error should happen but got %v", err)
 	}
 
 	user2 := *GetUser("prepared_stmt2", Config{})
-	if err := txCtx.Create(&user2).Error; err == nil {
+	if err := gorm.G[User](tx).Create(ctx, &user2); err == nil {
 		t.Fatalf("should failed to create with timeout context")
 	}
 
-	if err := tx.Create(&user2).Error; err != nil {
+	if err := gorm.G[User](tx).Create(context.Background(), &user2); err != nil {
 		t.Fatalf("failed to create, got error %v", err)
 	}
 
-	var result3 User
-	if err := tx.Find(&result3, user2.ID).Error; err != nil {
+	if _, err := gorm.G[User](tx).Where(gorm.PK[User](user2.ID)).Find(context.Background()); err != nil {
 		t.Fatalf("no error should happen but got %v", err)
 	}
 }
 
 func TestPreparedStmtFromTransaction(t *testing.T) {
+	ctx := context.Background()
 	db := DB.Session(&gorm.Session{PrepareStmt: true, SkipDefaultTransaction: true})
 
 	tx := db.Begin()
@@ -68,12 +62,12 @@ func TestPreparedStmtFromTransaction(t *testing.T) {
 		t.Errorf("Failed to start transaction, got error %v\n", err)
 	}
 
-	if err := tx.Where("name=?", "zzjin").Delete(&User{}).Error; err != nil {
+	if _, err := gorm.G[User](tx).WhereRaw("name=?", "zzjin").Delete(ctx); err != nil {
 		tx.Rollback()
 		t.Errorf("Failed to run one transaction, got error %v\n", err)
 	}
 
-	if err := tx.Create(&User{Name: "zzjin"}).Error; err != nil {
+	if err := gorm.G[User](tx).Create(ctx, &User{Name: "zzjin"}); err != nil {
 		tx.Rollback()
 		t.Errorf("Failed to run one transaction, got error %v\n", err)
 	}
@@ -82,18 +76,19 @@ func TestPreparedStmtFromTransaction(t *testing.T) {
 		t.Errorf("Failed to commit transaction, got error %v\n", err)
 	}
 
-	if result := db.Where("name=?", "zzjin").Delete(&User{}); result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("Failed, got error: %v, rows affected: %v", result.Error, result.RowsAffected)
+	if rows, err := gorm.G[User](db).WhereRaw("name=?", "zzjin").Delete(ctx); err != nil || rows != 1 {
+		t.Fatalf("Failed, got error: %v, rows affected: %v", err, rows)
 	}
 
 	tx2 := db.Begin()
-	if result := tx2.Where("name=?", "zzjin").Delete(&User{}); result.Error != nil || result.RowsAffected != 0 {
-		t.Fatalf("Failed, got error: %v, rows affected: %v", result.Error, result.RowsAffected)
+	if rows, err := gorm.G[User](tx2).WhereRaw("name=?", "zzjin").Delete(ctx); err != nil || rows != 0 {
+		t.Fatalf("Failed, got error: %v, rows affected: %v", err, rows)
 	}
 	tx2.Commit()
 }
 
 func TestPreparedStmtLruFromTransaction(t *testing.T) {
+	ctx := context.Background()
 	db, _ := OpenTestConnection(&gorm.Config{PrepareStmt: true, PrepareStmtMaxSize: 10, PrepareStmtTTL: 20 * time.Second})
 
 	tx := db.Begin()
@@ -106,12 +101,12 @@ func TestPreparedStmtLruFromTransaction(t *testing.T) {
 		t.Errorf("Failed to start transaction, got error %v\n", err)
 	}
 
-	if err := tx.Where("name=?", "zzjin").Delete(&User{}).Error; err != nil {
+	if _, err := gorm.G[User](tx).WhereRaw("name=?", "zzjin").Delete(ctx); err != nil {
 		tx.Rollback()
 		t.Errorf("Failed to run one transaction, got error %v\n", err)
 	}
 
-	if err := tx.Create(&User{Name: "zzjin"}).Error; err != nil {
+	if err := gorm.G[User](tx).Create(ctx, &User{Name: "zzjin"}); err != nil {
 		tx.Rollback()
 		t.Errorf("Failed to run one transaction, got error %v\n", err)
 	}
@@ -120,13 +115,13 @@ func TestPreparedStmtLruFromTransaction(t *testing.T) {
 		t.Errorf("Failed to commit transaction, got error %v\n", err)
 	}
 
-	if result := db.Where("name=?", "zzjin").Delete(&User{}); result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("Failed, got error: %v, rows affected: %v", result.Error, result.RowsAffected)
+	if rows, err := gorm.G[User](db).WhereRaw("name=?", "zzjin").Delete(ctx); err != nil || rows != 1 {
+		t.Fatalf("Failed, got error: %v, rows affected: %v", err, rows)
 	}
 
 	tx2 := db.Begin()
-	if result := tx2.Where("name=?", "zzjin").Delete(&User{}); result.Error != nil || result.RowsAffected != 0 {
-		t.Fatalf("Failed, got error: %v, rows affected: %v", result.Error, result.RowsAffected)
+	if rows, err := gorm.G[User](tx2).WhereRaw("name=?", "zzjin").Delete(ctx); err != nil || rows != 0 {
+		t.Fatalf("Failed, got error: %v, rows affected: %v", err, rows)
 	}
 
 	tx2.Commit()
@@ -166,10 +161,9 @@ func TestPreparedStmtDeadlock(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			user := User{Name: "jinzhu"}
-			tx.Create(&user)
+			gorm.G[User](tx).Create(context.Background(), &user)
 
-			var result User
-			tx.First(&result)
+			gorm.G[User](tx).First(context.Background())
 			wg.Done()
 		}()
 	}
@@ -191,14 +185,13 @@ func TestPreparedStmtInTransaction(t *testing.T) {
 	user := User{Name: "jinzhu"}
 
 	if err := DB.Transaction(func(tx *gorm.DB) error {
-		tx.Session(&gorm.Session{PrepareStmt: true}).Create(&user)
+		gorm.G[User](tx.Session(&gorm.Session{PrepareStmt: true})).Create(context.Background(), &user)
 		return errors.New("test")
 	}); err == nil {
 		t.Error(err)
 	}
 
-	var result User
-	if err := DB.First(&result, user.ID).Error; err == nil {
+	if _, err := gorm.G[User](DB).Where(gorm.PK[User](user.ID)).First(context.Background()); err == nil {
 		t.Errorf("Failed, got error: %v", err)
 	}
 }
@@ -207,7 +200,9 @@ func TestPreparedStmtClose(t *testing.T) {
 	tx := DB.Session(&gorm.Session{PrepareStmt: true})
 
 	user := *GetUser("prepared_stmt_close", Config{})
-	tx = tx.Create(&user)
+	if err := gorm.G[User](tx).Create(context.Background(), &user); err != nil {
+		t.Fatalf("failed to create user, got %v", err)
+	}
 
 	pdb, ok := tx.ConnPool.(*gorm.PreparedStmtDB)
 	if !ok {
@@ -239,9 +234,8 @@ func isUsingClosedConnError(err error) bool {
 func TestPreparedStmtConcurrentClose(t *testing.T) {
 	name := "prepared_stmt_concurrent_close"
 	user := *GetUser(name, Config{})
-	createTx := DB.Session(&gorm.Session{}).Create(&user)
-	if createTx.Error != nil {
-		t.Fatalf("failed to prepare record due to %s, test cannot be continue", createTx.Error)
+	if err := gorm.G[User](DB.Session(&gorm.Session{})).Create(context.Background(), &user); err != nil {
+		t.Fatalf("failed to prepare record due to %s, test cannot be continue", err)
 	}
 
 	// create a new connection to keep away from other tests
@@ -265,8 +259,7 @@ func TestPreparedStmtConcurrentClose(t *testing.T) {
 		defer close(writerFinish)
 
 		for j := 0; j < loopCount; j++ {
-			var tmp User
-			err := tx.Session(&gorm.Session{}).First(&tmp, id).Error
+			_, err := gorm.G[User](tx.Session(&gorm.Session{})).Where(gorm.PK[User](id)).First(context.Background())
 			if err == nil || isUsingClosedConnError(err) {
 				continue
 			}

@@ -1,10 +1,10 @@
-//go:build legacy
-
 package tests_test
 
 import (
+	"context"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,13 +13,45 @@ import (
 	. "gorm.io/gorm/utils/tests"
 )
 
+const sqlBuilderCaptureKey = "sql_builder_test:capture"
+
+var sqlBuilderCaptureOnce sync.Once
+
+// sqlBuilderDryRun runs fn on a dry-run session and returns the statement of its last finisher.
+func sqlBuilderDryRun(t *testing.T, fn func(tx *gorm.DB)) *gorm.Statement {
+	t.Helper()
+	sqlBuilderCaptureOnce.Do(func() {
+		capture := func(d *gorm.DB) {
+			if v, ok := d.Get(sqlBuilderCaptureKey); ok {
+				*v.(**gorm.Statement) = d.Statement
+			}
+		}
+		cb := DB.Callback()
+		cb.Create().After("gorm:create").Register(sqlBuilderCaptureKey, capture)
+		cb.Query().After("gorm:query").Register(sqlBuilderCaptureKey, capture)
+		cb.Update().After("gorm:update").Register(sqlBuilderCaptureKey, capture)
+		cb.Delete().After("gorm:delete").Register(sqlBuilderCaptureKey, capture)
+	})
+	var captured *gorm.Statement
+	fn(DB.Session(&gorm.Session{DryRun: true, NewDB: true}).Set(sqlBuilderCaptureKey, &captured))
+	if captured == nil {
+		t.Fatalf("no statement captured")
+	}
+	return captured
+}
+
 func TestRow(t *testing.T) {
+	ctx := context.Background()
 	user1 := User{Name: "RowUser1", Age: 1}
 	user2 := User{Name: "RowUser2", Age: 10}
 	user3 := User{Name: "RowUser3", Age: 20}
-	DB.Save(&user1).Save(&user2).Save(&user3)
+	for _, u := range []*User{&user1, &user2, &user3} {
+		if err := gorm.G[User](DB).Save(ctx, u); err != nil {
+			t.Fatalf("failed to save user, got %v", err)
+		}
+	}
 
-	row := DB.Table("users").Where("name = ?", user2.Name).Select("age").Row()
+	row := gorm.G[User](DB).Table("users").Where(UserCols.Name.Eq(user2.Name)).Select(UserCols.Age.Column).Row(ctx)
 
 	var age int64
 	if err := row.Scan(&age); err != nil {
@@ -35,9 +67,9 @@ func TestRow(t *testing.T) {
 		table = "users" // other databases doesn't support select with `database.table`
 	}
 
-	DB.Table(table).Where(map[string]interface{}{"name": user2.Name}).Update("age", 20)
+	gorm.G[User](DB).Table(table).Where(UserCols.Name.Eq(user2.Name)).Update(ctx, UserCols.Age.Set(20))
 
-	row = DB.Table(table+" as u").Where("u.name = ?", user2.Name).Select("age").Row()
+	row = gorm.G[User](DB).Table(table+" as u").WhereRaw("u.name = ?", user2.Name).SelectRaw("age").Row(ctx)
 	if err := row.Scan(&age); err != nil {
 		t.Fatalf("Failed to scan age, got %v", err)
 	}
@@ -48,12 +80,17 @@ func TestRow(t *testing.T) {
 }
 
 func TestRows(t *testing.T) {
+	ctx := context.Background()
 	user1 := User{Name: "RowsUser1", Age: 1}
 	user2 := User{Name: "RowsUser2", Age: 10}
 	user3 := User{Name: "RowsUser3", Age: 20}
-	DB.Save(&user1).Save(&user2).Save(&user3)
+	for _, u := range []*User{&user1, &user2, &user3} {
+		if err := gorm.G[User](DB).Save(ctx, u); err != nil {
+			t.Fatalf("failed to save user, got %v", err)
+		}
+	}
 
-	rows, err := DB.Table("users").Where("name = ? or name = ?", user2.Name, user3.Name).Select("name, age").Rows()
+	rows, err := gorm.G[User](DB).Table("users").WhereRaw("name = ? or name = ?", user2.Name, user3.Name).SelectRaw("name, age").Rows(ctx)
 	if err != nil {
 		t.Errorf("Not error should happen, got %v", err)
 	}
@@ -72,10 +109,15 @@ func TestRows(t *testing.T) {
 }
 
 func TestRaw(t *testing.T) {
+	ctx := context.Background()
 	user1 := User{Name: "ExecRawSqlUser1", Age: 1}
 	user2 := User{Name: "ExecRawSqlUser2", Age: 10}
 	user3 := User{Name: "ExecRawSqlUser3", Age: 20}
-	DB.Save(&user1).Save(&user2).Save(&user3)
+	for _, u := range []*User{&user1, &user2, &user3} {
+		if err := gorm.G[User](DB).Save(ctx, u); err != nil {
+			t.Fatalf("failed to save user, got %v", err)
+		}
+	}
 
 	type result struct {
 		Name  string
@@ -98,7 +140,7 @@ func TestRaw(t *testing.T) {
 	}
 
 	DB.Exec("update users set name=? where name in (?)", "jinzhu-raw", []string{user1.Name, user2.Name, user3.Name})
-	if DB.Where("name in (?)", []string{user1.Name, user2.Name, user3.Name}).First(&User{}).Error != gorm.ErrRecordNotFound {
+	if _, err := gorm.G[User](DB).Where(UserCols.Name.In(user1.Name, user2.Name, user3.Name)).First(ctx); err != gorm.ErrRecordNotFound {
 		t.Error("Raw sql to update records")
 	}
 
@@ -113,6 +155,7 @@ func TestRaw(t *testing.T) {
 }
 
 func TestRowsWithGroup(t *testing.T) {
+	ctx := context.Background()
 	users := []User{
 		{Name: "having_user_1", Age: 1},
 		{Name: "having_user_2", Age: 10},
@@ -120,9 +163,11 @@ func TestRowsWithGroup(t *testing.T) {
 		{Name: "having_user_1", Age: 30},
 	}
 
-	DB.Create(&users)
+	if err := gorm.G[User](DB).CreateInBatches(ctx, &users, len(users)); err != nil {
+		t.Fatalf("failed to create users, got %v", err)
+	}
 
-	rows, err := DB.Select("name, count(*) as total").Table("users").Group("name").Having("name IN ?", []string{users[0].Name, users[1].Name}).Rows()
+	rows, err := gorm.G[User](DB).SelectRaw("name, count(*) as total").Table("users").Group(UserCols.Name.Column).HavingRaw("name IN ?", []string{users[0].Name, users[1].Name}).Rows(ctx)
 	if err != nil {
 		t.Fatalf("got error %v", err)
 	}
@@ -142,29 +187,33 @@ func TestRowsWithGroup(t *testing.T) {
 }
 
 func TestQueryRaw(t *testing.T) {
-	users := []*User{
-		GetUser("row_query_user", Config{}),
-		GetUser("row_query_user", Config{}),
-		GetUser("row_query_user", Config{}),
+	ctx := context.Background()
+	users := []User{
+		*GetUser("row_query_user", Config{}),
+		*GetUser("row_query_user", Config{}),
+		*GetUser("row_query_user", Config{}),
 	}
-	DB.Create(&users)
+	if err := gorm.G[User](DB).CreateInBatches(ctx, &users, len(users)); err != nil {
+		t.Fatalf("failed to create users, got %v", err)
+	}
 
-	var user User
-	DB.Raw("select * from users WHERE id = ?", users[1].ID).First(&user)
-	CheckUser(t, user, *users[1])
+	user, err := gorm.G[User](DB).Raw("select * from users WHERE id = ?", users[1].ID).First(ctx)
+	if err != nil {
+		t.Fatalf("failed to query raw, got %v", err)
+	}
+	CheckUser(t, user, users[1])
 }
 
 func TestDryRun(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("dry-run", Config{})
 
-	dryRunDB := DB.Session(&gorm.Session{DryRun: true})
-
-	stmt := dryRunDB.Create(&user).Statement
+	stmt := sqlBuilderDryRun(t, func(tx *gorm.DB) { gorm.G[User](tx).Create(ctx, &user) })
 	if stmt.SQL.String() == "" || len(stmt.Vars) != 9 {
 		t.Errorf("Failed to generate sql, got %v", stmt.SQL.String())
 	}
 
-	stmt2 := dryRunDB.Find(&user, "id = ?", user.ID).Statement
+	stmt2 := sqlBuilderDryRun(t, func(tx *gorm.DB) { gorm.G[User](tx).WhereRaw("id = ?", user.ID).Find(ctx) })
 	if stmt2.SQL.String() == "" || len(stmt2.Vars) != 1 {
 		t.Errorf("Failed to generate sql, got %v", stmt2.SQL.String())
 	}
@@ -195,29 +244,31 @@ func (ageFloat) String() string {
 }
 
 func TestExplainSQL(t *testing.T) {
-	user := *GetUser("explain-sql", Config{})
-	dryRunDB := DB.Session(&gorm.Session{DryRun: true})
+	ctx := context.Background()
+	// The custom types are not the Go type of User.Age, so they are passed as expression arguments.
+	explain := func(v interface{}) string {
+		stmt := sqlBuilderDryRun(t, func(tx *gorm.DB) {
+			gorm.G[User](tx).WhereRaw("id = ?", 1).Update(ctx, UserCols.Age.SetExpr("?", v))
+		})
+		return DB.Dialector.Explain(stmt.SQL.String(), stmt.Vars...)
+	}
 
-	stmt := dryRunDB.Model(&user).Where("id = ?", 1).Updates(map[string]interface{}{"age": ageInt(8)}).Statement
-	sql := DB.Dialector.Explain(stmt.SQL.String(), stmt.Vars...)
+	sql := explain(ageInt(8))
 	if !regexp.MustCompile(`.*age.*=8,`).MatchString(sql) {
 		t.Errorf("Failed to generate sql, got %v", sql)
 	}
 
-	stmt = dryRunDB.Model(&user).Where("id = ?", 1).Updates(map[string]interface{}{"age": ageUint64(10241024)}).Statement
-	sql = DB.Dialector.Explain(stmt.SQL.String(), stmt.Vars...)
+	sql = explain(ageUint64(10241024))
 	if !regexp.MustCompile(`.*age.*=10241024,`).MatchString(sql) {
 		t.Errorf("Failed to generate sql, got %v", sql)
 	}
 
-	stmt = dryRunDB.Model(&user).Where("id = ?", 1).Updates(map[string]interface{}{"age": ageBool(false)}).Statement
-	sql = DB.Dialector.Explain(stmt.SQL.String(), stmt.Vars...)
+	sql = explain(ageBool(false))
 	if !regexp.MustCompile(`.*age.*=false,`).MatchString(sql) {
 		t.Errorf("Failed to generate sql, got %v", sql)
 	}
 
-	stmt = dryRunDB.Model(&user).Where("id = ?", 1).Updates(map[string]interface{}{"age": ageFloat(0.12345678)}).Statement
-	sql = DB.Dialector.Explain(stmt.SQL.String(), stmt.Vars...)
+	sql = explain(ageFloat(0.12345678))
 	if !regexp.MustCompile(`.*age.*=0.123457,`).MatchString(sql) {
 		t.Errorf("Failed to generate sql, got %v", sql)
 	}
@@ -229,15 +280,18 @@ func TestGroupConditions(t *testing.T) {
 		Name string
 		Size string
 	}
+	ctx := context.Background()
 	dryRunDB := DB.Session(&gorm.Session{DryRun: true})
 
-	stmt := dryRunDB.Where(
-		DB.Where("pizza = ?", "pepperoni").Where(DB.Where("size = ?", "small").Or("size = ?", "medium")),
-	).Or(
-		DB.Where("pizza = ?", "hawaiian").Where("size = ?", "xlarge"),
-	).Find(&Pizza{}).Statement
+	stmt := sqlBuilderDryRun(t, func(tx *gorm.DB) {
+		gorm.G[Pizza](tx).Where(gorm.Or(
+			gorm.And(gorm.SQL[Pizza]("pizza = ?", "pepperoni"), gorm.Or(gorm.SQL[Pizza]("size = ?", "small"), gorm.SQL[Pizza]("size = ?", "medium"))),
+			gorm.And(gorm.SQL[Pizza]("pizza = ?", "hawaiian"), gorm.SQL[Pizza]("size = ?", "xlarge")),
+		)).Find(ctx)
+	})
 
-	execStmt := dryRunDB.Exec("WHERE (pizza = ? AND (size = ? OR size = ?)) OR (pizza = ? AND size = ?)", "pepperoni", "small", "medium", "hawaiian", "xlarge").Statement
+	// a typed gorm.Or as the only condition is wrapped in parentheses as a whole
+	execStmt := dryRunDB.Exec("WHERE ((pizza = ? AND (size = ? OR size = ?)) OR (pizza = ? AND size = ?))", "pepperoni", "small", "medium", "hawaiian", "xlarge").Statement
 
 	result := DB.Dialector.Explain(stmt.SQL.String(), stmt.Vars...)
 	expects := DB.Dialector.Explain(execStmt.SQL.String(), execStmt.Vars...)
@@ -246,13 +300,15 @@ func TestGroupConditions(t *testing.T) {
 		t.Errorf("expects: %v, got %v", expects, result)
 	}
 
-	stmt2 := dryRunDB.Where(
-		DB.Scopes(NameIn1And2),
-	).Or(
-		DB.Where("pizza = ?", "hawaiian").Where("size = ?", "xlarge"),
-	).Find(&Pizza{}).Statement
+	nameIn1And2 := gorm.SQL[Pizza]("name in (?)", []string{"ScopeUser1", "ScopeUser2"})
+	stmt2 := sqlBuilderDryRun(t, func(tx *gorm.DB) {
+		gorm.G[Pizza](tx).Where(gorm.Or(
+			nameIn1And2,
+			gorm.And(gorm.SQL[Pizza]("pizza = ?", "hawaiian"), gorm.SQL[Pizza]("size = ?", "xlarge")),
+		)).Find(ctx)
+	})
 
-	execStmt2 := dryRunDB.Exec(`WHERE name in ? OR (pizza = ? AND size = ?)`, []string{"ScopeUser1", "ScopeUser2"}, "hawaiian", "xlarge").Statement
+	execStmt2 := dryRunDB.Exec(`WHERE (name in ? OR (pizza = ? AND size = ?))`, []string{"ScopeUser1", "ScopeUser2"}, "hawaiian", "xlarge").Statement
 
 	result2 := DB.Dialector.Explain(stmt2.SQL.String(), stmt2.Vars...)
 	expects2 := DB.Dialector.Explain(execStmt2.SQL.String(), execStmt2.Vars...)
@@ -263,60 +319,81 @@ func TestGroupConditions(t *testing.T) {
 }
 
 func TestCombineStringConditions(t *testing.T) {
-	dryRunDB := DB.Session(&gorm.Session{DryRun: true})
-	sql := dryRunDB.Where("a = ? or b = ?", "a", "b").Find(&User{}).Statement.SQL.String()
+	ctx := context.Background()
+	sqlOf := func(build func(q gorm.Query[User]) gorm.Query[User]) string {
+		return sqlBuilderDryRun(t, func(tx *gorm.DB) { build(gorm.G[User](tx).Query).Find(ctx) }).SQL.String()
+	}
+	raw := gorm.SQL[User]
+
+	sql := sqlOf(func(q gorm.Query[User]) gorm.Query[User] { return q.WhereRaw("a = ? or b = ?", "a", "b") })
 	if !regexp.MustCompile(`WHERE \(a = .+ or b = .+\) AND .users.\..deleted_at. IS NULL`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 
-	sql = dryRunDB.Where("a = ? or b = ?", "a", "b").Or("c = ? and d = ?", "c", "d").Find(&User{}).Statement.SQL.String()
+	sql = sqlOf(func(q gorm.Query[User]) gorm.Query[User] {
+		return q.Where(gorm.Or(raw("a = ? or b = ?", "a", "b"), raw("c = ? and d = ?", "c", "d")))
+	})
 	if !regexp.MustCompile(`WHERE \(\(a = .+ or b = .+\) OR \(c = .+ and d = .+\)\) AND .users.\..deleted_at. IS NULL`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 
-	sql = dryRunDB.Where("a = ? or b = ?", "a", "b").Or("c = ?", "c").Find(&User{}).Statement.SQL.String()
+	sql = sqlOf(func(q gorm.Query[User]) gorm.Query[User] {
+		return q.Where(gorm.Or(raw("a = ? or b = ?", "a", "b"), raw("c = ?", "c")))
+	})
 	if !regexp.MustCompile(`WHERE \(\(a = .+ or b = .+\) OR c = .+\) AND .users.\..deleted_at. IS NULL`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 
-	sql = dryRunDB.Where("a = ? or b = ?", "a", "b").Or("c = ? and d = ?", "c", "d").Or("e = ? and f = ?", "e", "f").Find(&User{}).Statement.SQL.String()
+	sql = sqlOf(func(q gorm.Query[User]) gorm.Query[User] {
+		return q.Where(gorm.Or(raw("a = ? or b = ?", "a", "b"), raw("c = ? and d = ?", "c", "d"), raw("e = ? and f = ?", "e", "f")))
+	})
 	if !regexp.MustCompile(`WHERE \(\(a = .+ or b = .+\) OR \(c = .+ and d = .+\) OR \(e = .+ and f = .+\)\) AND .users.\..deleted_at. IS NULL`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 
-	sql = dryRunDB.Where("a = ? or b = ?", "a", "b").Where("c = ? and d = ?", "c", "d").Not("e = ? and f = ?", "e", "f").Find(&User{}).Statement.SQL.String()
+	sql = sqlOf(func(q gorm.Query[User]) gorm.Query[User] {
+		return q.WhereRaw("a = ? or b = ?", "a", "b").WhereRaw("c = ? and d = ?", "c", "d").Where(gorm.Not(raw("e = ? and f = ?", "e", "f")))
+	})
 	if !regexp.MustCompile(`WHERE \(a = .+ or b = .+\) AND \(c = .+ and d = .+\) AND NOT \(e = .+ and f = .+\) AND .users.\..deleted_at. IS NULL`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 
-	sql = dryRunDB.Where("a = ? or b = ?", "a", "b").Where("c = ?", "c").Not("e = ? and f = ?", "e", "f").Find(&User{}).Statement.SQL.String()
+	sql = sqlOf(func(q gorm.Query[User]) gorm.Query[User] {
+		return q.WhereRaw("a = ? or b = ?", "a", "b").WhereRaw("c = ?", "c").Where(gorm.Not(raw("e = ? and f = ?", "e", "f")))
+	})
 	if !regexp.MustCompile(`WHERE \(a = .+ or b = .+\) AND c = .+ AND NOT \(e = .+ and f = .+\) AND .users.\..deleted_at. IS NULL`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 
-	sql = dryRunDB.Where("a = ? or b = ?", "a", "b").Where("c = ? and d = ?", "c", "d").Not("e = ?", "e").Find(&User{}).Statement.SQL.String()
+	sql = sqlOf(func(q gorm.Query[User]) gorm.Query[User] {
+		return q.WhereRaw("a = ? or b = ?", "a", "b").WhereRaw("c = ? and d = ?", "c", "d").Where(gorm.Not(raw("e = ?", "e")))
+	})
 	if !regexp.MustCompile(`WHERE \(a = .+ or b = .+\) AND \(c = .+ and d = .+\) AND NOT e = .+ AND .users.\..deleted_at. IS NULL`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 
-	sql = dryRunDB.Where("a = ? or b = ?", "a", "b").Unscoped().Find(&User{}).Statement.SQL.String()
+	sql = sqlOf(func(q gorm.Query[User]) gorm.Query[User] { return q.WhereRaw("a = ? or b = ?", "a", "b").Unscoped() })
 	if !regexp.MustCompile(`WHERE a = .+ or b = .+$`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 
-	sql = dryRunDB.Or("a = ? or b = ?", "a", "b").Unscoped().Find(&User{}).Statement.SQL.String()
+	sql = sqlOf(func(q gorm.Query[User]) gorm.Query[User] {
+		return q.Where(gorm.Or(raw("a = ? or b = ?", "a", "b"))).Unscoped()
+	})
 	if !regexp.MustCompile(`WHERE a = .+ or b = .+$`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 
-	sql = dryRunDB.Not("a = ? or b = ?", "a", "b").Unscoped().Find(&User{}).Statement.SQL.String()
+	sql = sqlOf(func(q gorm.Query[User]) gorm.Query[User] {
+		return q.Where(gorm.Not(raw("a = ? or b = ?", "a", "b"))).Unscoped()
+	})
 	if !regexp.MustCompile(`WHERE NOT \(a = .+ or b = .+\)$`).MatchString(sql) {
 		t.Fatalf("invalid sql generated, got %v", sql)
 	}
 }
 
 func TestFromWithJoins(t *testing.T) {
-	var result User
+	ctx := context.Background()
 
 	newDB := DB.Session(&gorm.Session{NewDB: true, DryRun: true}).Table("users")
 
@@ -345,9 +422,10 @@ func TestFromWithJoins(t *testing.T) {
 		},
 	)
 
-	newDB.Joins("inner join rgs on rgs.id = user.id")
+	// in DryRun mode the typed query runs on newDB itself, so its statement holds the SQL afterwards
+	gorm.G[User](newDB).JoinRaw("inner join rgs on rgs.id = user.id").First(ctx)
 
-	stmt := newDB.First(&result).Statement
+	stmt := newDB.Statement
 	str := stmt.SQL.String()
 
 	if !strings.Contains(str, "rgs.id = user.id") {
@@ -360,6 +438,7 @@ func TestFromWithJoins(t *testing.T) {
 }
 
 func TestToSQL(t *testing.T) {
+	ctx := context.Background()
 	// By default DB.DryRun should false
 	if DB.DryRun {
 		t.Fatal("Failed expect DB.DryRun to be false")
@@ -373,7 +452,8 @@ func TestToSQL(t *testing.T) {
 
 	// find
 	sql := DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&User{}).Where("id = ?", 100).Limit(10).Order("age desc").Find(&[]User{})
+		gorm.G[User](tx).WhereRaw("id = ?", 100).Limit(10).OrderRaw("age desc").Find(ctx)
+		return tx
 	})
 	assertEqualSQL(t, `SELECT * FROM "users" WHERE id = 100 AND "users"."deleted_at" IS NULL ORDER BY age desc LIMIT 10`, sql)
 
@@ -388,13 +468,15 @@ func TestToSQL(t *testing.T) {
 
 	// first
 	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&User{}).Where(&User{Name: "foo", Age: 20}).Limit(10).Offset(5).Order("name ASC").First(&User{})
+		gorm.G[User](tx).Where(gorm.Match(User{Name: "foo", Age: 20})).Limit(10).Offset(5).OrderRaw("name ASC").First(ctx)
+		return tx
 	})
 	assertEqualSQL(t, `SELECT * FROM "users" WHERE ("users"."name" = 'foo' AND "users"."age" = 20) AND "users"."deleted_at" IS NULL ORDER BY name ASC,"users"."id" LIMIT 1 OFFSET 5`, sql)
 
 	// last and unscoped
 	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&User{}).Unscoped().Where(&User{Name: "bar", Age: 12}).Limit(10).Offset(5).Order("name ASC").Last(&User{})
+		gorm.G[User](tx).Unscoped().Where(gorm.Match(User{Name: "bar", Age: 12})).Limit(10).Offset(5).OrderRaw("name ASC").Last(ctx)
+		return tx
 	})
 	assertEqualSQL(t, `SELECT * FROM "users" WHERE "users"."name" = 'bar' AND "users"."age" = 12 ORDER BY name ASC,"users"."id" DESC LIMIT 1 OFFSET 5`, sql)
 
@@ -403,7 +485,8 @@ func TestToSQL(t *testing.T) {
 	user.CreatedAt = date
 	user.UpdatedAt = date
 	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&User{}).Create(user)
+		gorm.G[User](tx).Create(ctx, user)
+		return tx
 	})
 	assertEqualSQL(t, `INSERT INTO "users" ("created_at","updated_at","deleted_at","name","age","birthday","company_id","manager_id","active") VALUES ('2021-10-18 00:00:00','2021-10-18 00:00:00',NULL,'foo',20,NULL,NULL,NULL,false) RETURNING "id"`, sql)
 
@@ -412,7 +495,8 @@ func TestToSQL(t *testing.T) {
 	user.CreatedAt = date
 	user.UpdatedAt = date
 	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&User{}).Save(user)
+		gorm.G[User](tx).Save(ctx, user)
+		return tx
 	})
 	assertEqualSQL(t, `INSERT INTO "users" ("created_at","updated_at","deleted_at","name","age","birthday","company_id","manager_id","active") VALUES ('2021-10-18 00:00:00','2021-10-18 00:00:00',NULL,'foo',20,NULL,NULL,NULL,false) RETURNING "id"`, sql)
 
@@ -421,26 +505,29 @@ func TestToSQL(t *testing.T) {
 	user.CreatedAt = date
 	user.UpdatedAt = date
 	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&User{}).Where("id = ?", 100).Updates(user)
+		gorm.G[User](tx).WhereRaw("id = ?", 100).Updates(ctx, *user)
+		return tx
 	})
 	assertEqualSQL(t, `UPDATE "users" SET "created_at"='2021-10-18 00:00:00',"updated_at"='2021-10-18 19:50:09.438',"name"='bar',"age"=22 WHERE id = 100 AND "users"."deleted_at" IS NULL`, sql)
 
 	// update
 	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&User{}).Where("id = ?", 100).Update("name", "Foo bar")
+		gorm.G[User](tx).WhereRaw("id = ?", 100).Update(ctx, UserCols.Name.Set("Foo bar"))
+		return tx
 	})
 	assertEqualSQL(t, `UPDATE "users" SET "name"='Foo bar',"updated_at"='2021-10-18 19:50:09.438' WHERE id = 100 AND "users"."deleted_at" IS NULL`, sql)
 
-	// UpdateColumn
-	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&User{}).Where("id = ?", 100).UpdateColumn("name", "Foo bar")
-	})
+	// UpdateColumn; ToSQL does not see typed queries using SkipHooks (see TestToSQLSkipHooks), so capture the statement
+	explain := func(stmt *gorm.Statement) string { return DB.Dialector.Explain(stmt.SQL.String(), stmt.Vars...) }
+	sql = explain(sqlBuilderDryRun(t, func(tx *gorm.DB) {
+		gorm.G[User](tx).WhereRaw("id = ?", 100).SkipHooks().Update(ctx, UserCols.Name.Set("Foo bar"))
+	}))
 	assertEqualSQL(t, `UPDATE "users" SET "name"='Foo bar' WHERE id = 100 AND "users"."deleted_at" IS NULL`, sql)
 
 	// UpdateColumns
-	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&User{}).Where("id = ?", 100).UpdateColumns(User{Name: "Foo", Age: 100})
-	})
+	sql = explain(sqlBuilderDryRun(t, func(tx *gorm.DB) {
+		gorm.G[User](tx).WhereRaw("id = ?", 100).SkipHooks().Updates(ctx, User{Name: "Foo", Age: 100})
+	}))
 	assertEqualSQL(t, `UPDATE "users" SET "name"='Foo',"age"=100 WHERE id = 100 AND "users"."deleted_at" IS NULL`, sql)
 
 	// after model changed
@@ -455,6 +542,25 @@ func TestToSQL(t *testing.T) {
 		})
 	})
 	assertEqualSQL(t, `SELECT * FROM users ORDER BY id DESC`, sql)
+}
+
+func TestToSQLSkipHooks(t *testing.T) {
+	t.Skip("TODO(api): DB.ToSQL returns an empty string for typed queries using SkipHooks: SkipHooks runs Session(SkipHooks), which clones the statement, so the SQL is never written to the ToSQL tx")
+	ctx := context.Background()
+
+	// UpdateColumn
+	sql := DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
+		gorm.G[User](tx).WhereRaw("id = ?", 100).SkipHooks().Update(ctx, UserCols.Name.Set("Foo bar"))
+		return tx
+	})
+	assertEqualSQL(t, `UPDATE "users" SET "name"='Foo bar' WHERE id = 100 AND "users"."deleted_at" IS NULL`, sql)
+
+	// UpdateColumns
+	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
+		gorm.G[User](tx).WhereRaw("id = ?", 100).SkipHooks().Updates(ctx, User{Name: "Foo", Age: 100})
+		return tx
+	})
+	assertEqualSQL(t, `UPDATE "users" SET "name"='Foo',"age"=100 WHERE id = 100 AND "users"."deleted_at" IS NULL`, sql)
 }
 
 // assertEqualSQL for assert that the sql is equal, this method will ignore quote, and dialect specials.

@@ -1,8 +1,7 @@
-//go:build legacy
-
 package tests_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -52,12 +51,13 @@ func TestSupportedDialectorWithErrDuplicatedKey(t *testing.T) {
 		t.Fatalf("failed to migrate cities table, got error: %v", err)
 	}
 
-	err = db.Create(&City{Name: "Kabul"}).Error
+	ctx := context.Background()
+	err = gorm.G[City](db).Create(ctx, &City{Name: "Kabul"})
 	if err != nil {
 		t.Fatalf("failed to create record: %v", err)
 	}
 
-	err = db.Create(&City{Name: "Kabul"}).Error
+	err = gorm.G[City](db).Create(ctx, &City{Name: "Kabul"})
 	if !errors.Is(err, gorm.ErrDuplicatedKey) {
 		t.Fatalf("expected err: %v got err: %v", gorm.ErrDuplicatedKey, err)
 	}
@@ -96,17 +96,18 @@ func TestSupportedDialectorWithErrForeignKeyViolated(t *testing.T) {
 
 	city := City{Name: "Amsterdam"}
 
-	err = db.Create(&city).Error
+	ctx := context.Background()
+	err = gorm.G[City](db).Create(ctx, &city)
 	if err != nil {
 		t.Fatalf("failed to create city: %v", err)
 	}
 
-	err = db.Create(&Museum{Name: "Eye Filmmuseum", CityID: city.ID}).Error
+	err = gorm.G[Museum](db).Create(ctx, &Museum{Name: "Eye Filmmuseum", CityID: city.ID})
 	if err != nil {
 		t.Fatalf("failed to create museum: %v", err)
 	}
 
-	err = db.Create(&Museum{Name: "Dungeon", CityID: 123}).Error
+	err = gorm.G[Museum](db).Create(ctx, &Museum{Name: "Dungeon", CityID: 123})
 	if !errors.Is(err, gorm.ErrForeignKeyViolated) {
 		t.Fatalf("expected err: %v got err: %v", gorm.ErrForeignKeyViolated, err)
 	}

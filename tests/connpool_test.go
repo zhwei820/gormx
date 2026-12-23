@@ -1,5 +1,3 @@
-//go:build legacy
-
 package tests_test
 
 import (
@@ -11,6 +9,7 @@ import (
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	. "gorm.io/gorm/utils/tests"
 )
 
@@ -126,24 +125,25 @@ func TestConnPoolWrapper(t *testing.T) {
 		t.Fatalf("Should open db success, but got %v", err)
 	}
 
+	ctx := context.Background()
 	tx := db.Begin()
 	user := *GetUser("transaction", Config{})
 
-	if err = tx.Save(&user).Error; err != nil {
+	if err = gorm.G[User](tx).Save(ctx, &user); err != nil {
 		t.Fatalf("No error should raise, but got %v", err)
 	}
 
-	if err = tx.First(&User{}, "name = ?", "transaction").Error; err != nil {
+	if _, err = gorm.G[User](tx).WhereRaw("name = ?", "transaction").First(ctx); err != nil {
 		t.Fatalf("Should find saved record, but got %v", err)
 	}
 
 	user1 := *GetUser("transaction1-1", Config{})
 
-	if err = tx.Save(&user1).Error; err != nil {
+	if err = gorm.G[User](tx).Save(ctx, &user1); err != nil {
 		t.Fatalf("No error should raise, but got %v", err)
 	}
 
-	if err = tx.First(&User{}, "name = ?", user1.Name).Error; err != nil {
+	if _, err = gorm.G[User](tx).WhereRaw("name = ?", user1.Name).First(ctx); err != nil {
 		t.Fatalf("Should find saved record, but got %v", err)
 	}
 
@@ -153,24 +153,24 @@ func TestConnPoolWrapper(t *testing.T) {
 
 	tx.Rollback()
 
-	if err = db.First(&User{}, "name = ?", "transaction").Error; err == nil {
+	if _, err = gorm.G[User](db).WhereRaw("name = ?", "transaction").First(ctx); err == nil {
 		t.Fatalf("Should not find record after rollback, but got %v", err)
 	}
 
-	txDB := db.Where("fake_name = ?", "fake_name")
+	txDB := db.Clauses(clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "fake_name = ?", Vars: []interface{}{"fake_name"}}}})
 	tx2 := txDB.Session(&gorm.Session{NewDB: true}).Begin()
 	user2 := *GetUser("transaction-2", Config{})
-	if err = tx2.Save(&user2).Error; err != nil {
+	if err = gorm.G[User](tx2).Save(ctx, &user2); err != nil {
 		t.Fatalf("No error should raise, but got %v", err)
 	}
 
-	if err = tx2.First(&User{}, "name = ?", "transaction-2").Error; err != nil {
+	if _, err = gorm.G[User](tx2).WhereRaw("name = ?", "transaction-2").First(ctx); err != nil {
 		t.Fatalf("Should find saved record, but got %v", err)
 	}
 
 	tx2.Commit()
 
-	if err = db.First(&User{}, "name = ?", "transaction-2").Error; err != nil {
+	if _, err = gorm.G[User](db).WhereRaw("name = ?", "transaction-2").First(ctx); err != nil {
 		t.Fatalf("Should be able to find committed record, but got %v", err)
 	}
 }

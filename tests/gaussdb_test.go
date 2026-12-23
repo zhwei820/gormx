@@ -1,8 +1,7 @@
-//go:build legacy
-
 package tests_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -18,6 +17,7 @@ func TestGaussDBReturningIDWhichHasStringType(t *testing.T) {
 	if DB.Dialector.Name() != "gaussdb" {
 		t.Skip()
 	}
+	ctx := context.Background()
 
 	type Yasuo struct {
 		// TODO: function gen_random_uuid() does not exist
@@ -38,7 +38,7 @@ func TestGaussDBReturningIDWhichHasStringType(t *testing.T) {
 	}
 
 	yasuo := Yasuo{Name: "jinzhu"}
-	if err := DB.Create(&yasuo).Error; err != nil {
+	if err := gorm.G[Yasuo](DB).Create(ctx, &yasuo); err != nil {
 		t.Fatalf("should be able to create data, but got %v", err)
 	}
 
@@ -46,21 +46,20 @@ func TestGaussDBReturningIDWhichHasStringType(t *testing.T) {
 		t.Fatal("should be able to has ID, but got zero value")
 	}
 
-	var result Yasuo
-	if err := DB.First(&result, "id = ?", yasuo.ID).Error; err != nil || yasuo.Name != "jinzhu" {
+	if _, err := gorm.G[Yasuo](DB).WhereRaw("id = ?", yasuo.ID).First(ctx); err != nil || yasuo.Name != "jinzhu" {
 		t.Errorf("No error should happen, but got %v", err)
 	}
 
-	if err := DB.Where("id = $1", yasuo.ID).First(&Yasuo{}).Error; err != nil || yasuo.Name != "jinzhu" {
+	if _, err := gorm.G[Yasuo](DB).WhereRaw("id = $1", yasuo.ID).First(ctx); err != nil || yasuo.Name != "jinzhu" {
 		t.Errorf("No error should happen, but got %v", err)
 	}
 
 	yasuo.Name = "jinzhu1"
-	if err := DB.Save(&yasuo).Error; err != nil {
+	if err := gorm.G[Yasuo](DB).Save(ctx, &yasuo); err != nil {
 		t.Errorf("Failed to update date, got error %v", err)
 	}
 
-	if err := DB.First(&result, "id = ?", yasuo.ID).Error; err != nil || yasuo.Name != "jinzhu1" {
+	if _, err := gorm.G[Yasuo](DB).WhereRaw("id = ?", yasuo.ID).First(ctx); err != nil || yasuo.Name != "jinzhu1" {
 		t.Errorf("No error should happen, but got %v", err)
 	}
 }
@@ -70,6 +69,7 @@ func TestGaussDB(t *testing.T) {
 	if DB.Dialector.Name() != "gaussdb" {
 		t.Skip()
 	}
+	ctx := context.Background()
 
 	type Harumph struct {
 		gorm.Model
@@ -92,30 +92,29 @@ func TestGaussDB(t *testing.T) {
 	}
 
 	harumph := Harumph{}
-	if err := DB.Create(&harumph).Error; err == nil {
+	if err := gorm.G[Harumph](DB).Create(ctx, &harumph); err == nil {
 		t.Fatalf("should failed to create data, name can't be blank")
 	}
 
 	harumph = Harumph{Name: "jinzhu"}
-	if err := DB.Create(&harumph).Error; err != nil {
+	if err := gorm.G[Harumph](DB).Create(ctx, &harumph); err != nil {
 		t.Fatalf("should be able to create data, but got %v", err)
 	}
 
-	var result Harumph
-	if err := DB.First(&result, "id = ?", harumph.ID).Error; err != nil || harumph.Name != "jinzhu" {
+	if _, err := gorm.G[Harumph](DB).WhereRaw("id = ?", harumph.ID).First(ctx); err != nil || harumph.Name != "jinzhu" {
 		t.Errorf("No error should happen, but got %v", err)
 	}
 
-	if err := DB.Where("id = $1", harumph.ID).First(&Harumph{}).Error; err != nil || harumph.Name != "jinzhu" {
+	if _, err := gorm.G[Harumph](DB).WhereRaw("id = $1", harumph.ID).First(ctx); err != nil || harumph.Name != "jinzhu" {
 		t.Errorf("No error should happen, but got %v", err)
 	}
 
 	harumph.Name = "jinzhu1"
-	if err := DB.Save(&harumph).Error; err != nil {
+	if err := gorm.G[Harumph](DB).Save(ctx, &harumph); err != nil {
 		t.Errorf("Failed to update date, got error %v", err)
 	}
 
-	if err := DB.First(&result, "id = ?", harumph.ID).Error; err != nil || harumph.Name != "jinzhu1" {
+	if _, err := gorm.G[Harumph](DB).WhereRaw("id = ?", harumph.ID).First(ctx); err != nil || harumph.Name != "jinzhu1" {
 		t.Errorf("No error should happen, but got %v", err)
 	}
 
@@ -164,6 +163,7 @@ func TestGaussDBMany2ManyWithDefaultValueUUID(t *testing.T) {
 	if DB.Dialector.Name() != "gaussdb" {
 		t.Skip()
 	}
+	ctx := context.Background()
 
 	if err := DB.Exec(`create extension if not exists "uuid-ossp"`).Error; err != nil {
 		t.Fatalf("Failed to create 'uuid-ossp' extension, but got error %v", err)
@@ -180,7 +180,7 @@ func TestGaussDBMany2ManyWithDefaultValueUUID(t *testing.T) {
 		},
 	}
 
-	if err := DB.Create(&post).Error; err != nil {
+	if err := gorm.G[Post](DB).Create(ctx, &post); err != nil {
 		t.Errorf("Failed, got error: %v", err)
 	}
 }
@@ -190,6 +190,7 @@ func TestGaussDBOnConstraint(t *testing.T) {
 	if DB.Dialector.Name() != "gaussdb" {
 		t.Skip()
 	}
+	ctx := context.Background()
 
 	type Thing struct {
 		gorm.Model
@@ -210,7 +211,7 @@ func TestGaussDBOnConstraint(t *testing.T) {
 		Data:    "something",
 	}
 
-	DB.Create(&thing)
+	gorm.G[Thing](DB).Create(ctx, &thing)
 
 	thing2 := Thing{
 		SomeID:  "1234",
@@ -218,16 +219,15 @@ func TestGaussDBOnConstraint(t *testing.T) {
 		Data:    "something else",
 	}
 
-	result := DB.Clauses(clause.OnConflict{
+	if err := gorm.G[Thing](DB, clause.OnConflict{
 		OnConstraint: "some_id_other_id_unique",
 		UpdateAll:    true,
-	}).Create(&thing2)
-	if result.Error != nil {
-		t.Errorf("creating second thing: %v", result.Error)
+	}).Create(ctx, &thing2); err != nil {
+		t.Errorf("creating second thing: %v", err)
 	}
 
-	var things []Thing
-	if err := DB.Find(&things).Error; err != nil {
+	things, err := gorm.G[Thing](DB).Find(ctx)
+	if err != nil {
 		t.Errorf("Failed, got error: %v", err)
 	}
 
