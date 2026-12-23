@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"gitlab.matrixport.com/common/log"
-	"gorm.io/gorm/logger"
 )
 
 type CronTask struct {
@@ -20,14 +19,10 @@ func (c *CronTask) TableName() string {
 
 func Test_RangeWithPage(t *testing.T) {
 	t.Parallel()
+	conf := MySQLTestConf(t)
 	log.InitLogger("mysqlcient", true, "DEBUG", "json", log.OnlyOutputStdout)
-	db := NewMysqlDB(&DatabaseConf{
-		Host:     "192.168.98.60:3806",
-		User:     "root",
-		Password: "EYLFAWnChHulkDCRTet44bJMM",
-		Database: "dev_beat",
-		LogLevel: logger.Info,
-	})
+	db := NewMysqlDB(conf)
+	AutoMigrateWithPanic(db, true, &CronTask{})
 	ops.Delete(db, &CronTask{}, "1 = 1")
 	records := []*CronTask{{TaskID: "test1", Cron: "test1"}, {TaskID: "test2", Cron: "test2"}, {TaskID: "test3", Cron: "test3"}}
 	ops.Create(db, records)

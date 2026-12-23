@@ -9,7 +9,6 @@ import (
 	"github.com/shopspring/decimal"
 	"gitlab.matrixport.com/common/log"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 	"gorm.io/gorm/mysqlclient"
 	"gorm.io/plugin/dbresolver"
 )
@@ -18,28 +17,13 @@ func init() {
 	log.InitLogger("gorm_test", true, "DEBUG", "json", log.OnlyOutputStdout)
 }
 
-const testDBRoot = "root"
-
-func dbConf() *mysqlclient.DatabaseConf {
-	return &mysqlclient.DatabaseConf{
-		Host:     "127.0.0.1",
-		User:     testDBRoot,
-		Password: testDBRoot,
-		Database: "test",
-		LogLevel: logger.Info,
-		Replicas: []*mysqlclient.DatabaseUriItems{
-			{
-				Host:     "127.0.0.1",
-				User:     testDBRoot,
-				Password: testDBRoot,
-				Database: "test",
-			},
-		},
+func dbConf(t *testing.T) *mysqlclient.DatabaseConf {
+	t.Helper()
+	conf := mysqlclient.MySQLTestConf(t)
+	conf.Replicas = []*mysqlclient.DatabaseUriItems{
+		{Host: conf.Host, User: conf.User, Password: conf.Password, Database: conf.Database},
 	}
-}
-
-func NewDB() *gorm.DB {
-	return mysqlclient.NewMysqlDB(dbConf())
+	return conf
 }
 
 type TestTable struct {
@@ -50,7 +34,7 @@ type TestTable struct {
 
 func TestReadReplicas(t *testing.T) {
 	t.Parallel()
-	db := NewDB()
+	db := mysqlclient.NewMysqlDB(dbConf(t))
 	db.Migrator().CreateTable(&TestTable{})
 	ctx := context.Background()
 	query := gorm.G[TestTable](db).WhereRaw("id > 10000").SelectRaw("max(int_amount) as int_amount")
@@ -73,7 +57,7 @@ func TestReadReplicas(t *testing.T) {
 // 本地无从库时，dbConf() 中从库与主库指向同一实例，dbresolver 仍会为其建立独立连接池
 func TestReplicaPoolSettings(t *testing.T) {
 	t.Parallel()
-	conf := dbConf()
+	conf := dbConf(t)
 	conf.MaxOpenConns = 7 // 特殊值，区别于默认 50 与未设置时的 0
 	conf.MaxIdleConns = 3
 	db := mysqlclient.NewMysqlDB(conf)

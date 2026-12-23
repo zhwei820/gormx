@@ -141,14 +141,10 @@ func Test_getIndexDef(t *testing.T) {
 
 func Test_migrateIndexDef(t *testing.T) {
 	t.Parallel()
+	conf := MySQLTestConf(t)
 	log.InitLogger("beat", true, "DEBUG", "json", log.OnlyOutputStdout)
 
-	db := NewMysqlDB(&DatabaseConf{
-		Host:     "localhost:3306",
-		Password: "123456",
-		Database: "tests",
-		User:     "root",
-	})
+	db := NewMysqlDB(conf)
 	AutoMigrateWithPanic(db, true, &OrderA{})
 	go func() {
 		defer func() {
