@@ -9,13 +9,13 @@ import (
 	"gorm.io/gorm/utils"
 )
 
-// Model specify the model you would like to run db operations
+// model specify the model you would like to run db operations
 //
 //	// update all users's name to `hello`
-//	db.Model(&User{}).Update("name", "hello")
+//	db.model(&User{}).Update("name", "hello")
 //	// if user's primary key is non-blank, will use it as condition, then will only update that user's name to `hello`
-//	db.Model(&user).Update("name", "hello")
-func (db *DB) Model(value interface{}) (tx *DB) {
+//	db.model(&user).Update("name", "hello")
+func (db *DB) model(value any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.Model = value
 	return
@@ -37,7 +37,7 @@ func (db *DB) Model(value interface{}) (tx *DB) {
 // [docs]: https://gorm.io/docs/sql_builder.html#Clauses
 func (db *DB) Clauses(conds ...clause.Expression) (tx *DB) {
 	tx = db.getInstance()
-	var whereConds []interface{}
+	var whereConds []any
 
 	for _, cond := range conds {
 		if c, ok := cond.(clause.Interface); ok {
@@ -61,7 +61,12 @@ var tableRegexp = regexp.MustCompile(`(?i)(?:.+? AS (\w+)\s*(?:$|,)|^\w+\s+(\w+)
 //
 //	// Get a user
 //	db.Table("users").Take(&result)
-func (db *DB) Table(name string, args ...interface{}) (tx *DB) {
+func (db *DB) Table(name string) (tx *DB) {
+	return db.table(name)
+}
+
+// table is Table that also takes a table expression with arguments, e.g. a subquery.
+func (db *DB) table(name string, args ...any) (tx *DB) {
 	tx = db.getInstance()
 	if strings.Contains(name, " ") || strings.Contains(name, "`") || len(args) > 0 {
 		tx.Statement.TableExpr = &clause.Expr{SQL: name, Vars: args}
@@ -85,31 +90,31 @@ func (db *DB) Table(name string, args ...interface{}) (tx *DB) {
 	return
 }
 
-// Distinct specify distinct fields that you want querying
+// distinct specify distinct fields that you want querying
 //
 //	// Select distinct names of users
-//	db.Distinct("name").Find(&results)
+//	db.distinct("name").Find(&results)
 //	// Select distinct name/age pairs from users
-//	db.Distinct("name", "age").Find(&results)
-func (db *DB) Distinct(args ...interface{}) (tx *DB) {
+//	db.distinct("name", "age").Find(&results)
+func (db *DB) distinct(args ...any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.Distinct = true
 	if len(args) > 0 {
-		tx = tx.Select(args[0], args[1:]...)
+		tx = tx.selectFields(args[0], args[1:]...)
 	}
 	return
 }
 
-// Select specify fields that you want when querying, creating, updating
+// selectFields specify fields that you want when querying, creating, updating
 //
-// Use Select when you only want a subset of the fields. By default, GORM will select all fields.
-// Select accepts both string arguments and arrays.
+// Use selectFields when you only want a subset of the fields. By default, GORM will select all fields.
+// selectFields accepts both string arguments and arrays.
 //
-//	// Select name and age of user using multiple arguments
-//	db.Select("name", "age").Find(&users)
-//	// Select name and age of user using an array
-//	db.Select([]string{"name", "age"}).Find(&users)
-func (db *DB) Select(query interface{}, args ...interface{}) (tx *DB) {
+//	// selectFields name and age of user using multiple arguments
+//	db.selectFields("name", "age").Find(&users)
+//	// selectFields name and age of user using an array
+//	db.selectFields([]string{"name", "age"}).Find(&users)
+func (db *DB) selectFields(query any, args ...any) (tx *DB) {
 	tx = db.getInstance()
 
 	switch v := query.(type) {
@@ -173,8 +178,8 @@ func (db *DB) Select(query interface{}, args ...interface{}) (tx *DB) {
 	return
 }
 
-// Omit specify fields that you want to ignore when creating, updating and querying
-func (db *DB) Omit(columns ...string) (tx *DB) {
+// omit specify fields that you want to ignore when creating, updating and querying
+func (db *DB) omit(columns ...string) (tx *DB) {
 	tx = db.getInstance()
 
 	if len(columns) == 1 && strings.ContainsRune(columns[0], ',') {
@@ -185,26 +190,26 @@ func (db *DB) Omit(columns ...string) (tx *DB) {
 	return
 }
 
-// MapColumns modify the column names in the query results to facilitate align to the corresponding structural fields
-func (db *DB) MapColumns(m map[string]string) (tx *DB) {
+// mapColumns modify the column names in the query results to facilitate align to the corresponding structural fields
+func (db *DB) mapColumns(m map[string]string) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.ColumnMapping = m
 	return
 }
 
-// Where add conditions
+// where add conditions
 //
 // See the [docs] for details on the various formats that where clauses can take. By default, where clauses chain with AND.
 //
 //	// Find the first user with name jinzhu
-//	db.Where("name = ?", "jinzhu").First(&user)
+//	db.where("name = ?", "jinzhu").First(&user)
 //	// Find the first user with name jinzhu and age 20
-//	db.Where(&User{Name: "jinzhu", Age: 20}).First(&user)
+//	db.where(&User{Name: "jinzhu", Age: 20}).First(&user)
 //	// Find the first user with name jinzhu and age not equal to 20
-//	db.Where("name = ?", "jinzhu").Where("age <> ?", "20").First(&user)
+//	db.where("name = ?", "jinzhu").where("age <> ?", "20").First(&user)
 //
 // [docs]: https://gorm.io/docs/query.html#Conditions
-func (db *DB) Where(query interface{}, args ...interface{}) (tx *DB) {
+func (db *DB) where(query any, args ...any) (tx *DB) {
 	tx = db.getInstance()
 	if conds := tx.Statement.BuildCondition(query, args...); len(conds) > 0 {
 		tx.Statement.AddClause(clause.Where{Exprs: conds})
@@ -212,13 +217,13 @@ func (db *DB) Where(query interface{}, args ...interface{}) (tx *DB) {
 	return
 }
 
-// Not add NOT conditions
+// not add NOT conditions
 //
-// Not works similarly to where, and has the same syntax.
+// not works similarly to where, and has the same syntax.
 //
 //	// Find the first user with name not equal to jinzhu
-//	db.Not("name = ?", "jinzhu").First(&user)
-func (db *DB) Not(query interface{}, args ...interface{}) (tx *DB) {
+//	db.not("name = ?", "jinzhu").First(&user)
+func (db *DB) not(query any, args ...any) (tx *DB) {
 	tx = db.getInstance()
 	if conds := tx.Statement.BuildCondition(query, args...); len(conds) > 0 {
 		tx.Statement.AddClause(clause.Where{Exprs: []clause.Expression{clause.Not(conds...)}})
@@ -226,13 +231,13 @@ func (db *DB) Not(query interface{}, args ...interface{}) (tx *DB) {
 	return
 }
 
-// Or add OR conditions
+// or add OR conditions
 //
-// Or is used to chain together queries with an OR.
+// or is used to chain together queries with an OR.
 //
 //	// Find the first user with name equal to jinzhu or john
-//	db.Where("name = ?", "jinzhu").Or("name = ?", "john").First(&user)
-func (db *DB) Or(query interface{}, args ...interface{}) (tx *DB) {
+//	db.Where("name = ?", "jinzhu").or("name = ?", "john").First(&user)
+func (db *DB) or(query any, args ...any) (tx *DB) {
 	tx = db.getInstance()
 	if conds := tx.Statement.BuildCondition(query, args...); len(conds) > 0 {
 		tx.Statement.AddClause(clause.Where{Exprs: []clause.Expression{clause.Or(clause.And(conds...))}})
@@ -240,22 +245,22 @@ func (db *DB) Or(query interface{}, args ...interface{}) (tx *DB) {
 	return
 }
 
-// Joins specify Joins conditions
+// joins specify joins conditions
 //
-//	db.Joins("Account").Find(&user)
-//	db.Joins("JOIN emails ON emails.user_id = users.id AND emails.email = ?", "jinzhu@example.org").Find(&user)
-//	db.Joins("Account", DB.Select("id").Where("user_id = users.id AND name = ?", "someName").Model(&Account{}))
-func (db *DB) Joins(query string, args ...interface{}) (tx *DB) {
+//	db.joins("Account").Find(&user)
+//	db.joins("JOIN emails ON emails.user_id = users.id AND emails.email = ?", "jinzhu@example.org").Find(&user)
+//	db.joins("Account", DB.Select("id").Where("user_id = users.id AND name = ?", "someName").Model(&Account{}))
+func (db *DB) joins(query string, args ...any) (tx *DB) {
 	return joins(db, clause.LeftJoin, query, args...)
 }
 
-// InnerJoins specify inner joins conditions
-// db.InnerJoins("Account").Find(&user)
-func (db *DB) InnerJoins(query string, args ...interface{}) (tx *DB) {
+// innerJoins specify inner joins conditions
+// db.innerJoins("Account").Find(&user)
+func (db *DB) innerJoins(query string, args ...any) (tx *DB) {
 	return joins(db, clause.InnerJoin, query, args...)
 }
 
-func joins(db *DB, joinType clause.JoinType, query string, args ...interface{}) (tx *DB) {
+func joins(db *DB, joinType clause.JoinType, query string, args ...any) (tx *DB) {
 	tx = db.getInstance()
 
 	if len(args) == 1 {
@@ -276,11 +281,11 @@ func joins(db *DB, joinType clause.JoinType, query string, args ...interface{}) 
 	return
 }
 
-// Group specify the group method on the find
+// group specify the group method on the find
 //
 //	// Select the sum age of users with given names
-//	db.Model(&User{}).Select("name, sum(age) as total").Group("name").Find(&results)
-func (db *DB) Group(name string) (tx *DB) {
+//	db.Model(&User{}).Select("name, sum(age) as total").group("name").Find(&results)
+func (db *DB) group(name string) (tx *DB) {
 	tx = db.getInstance()
 
 	fields := strings.FieldsFunc(name, utils.IsInvalidDBNameChar)
@@ -290,11 +295,11 @@ func (db *DB) Group(name string) (tx *DB) {
 	return
 }
 
-// Having specify HAVING conditions for GROUP BY
+// having specify HAVING conditions for GROUP BY
 //
 //	// Select the sum age of users with name jinzhu
-//	db.Model(&User{}).Select("name, sum(age) as total").Group("name").Having("name = ?", "jinzhu").Find(&result)
-func (db *DB) Having(query interface{}, args ...interface{}) (tx *DB) {
+//	db.Model(&User{}).Select("name, sum(age) as total").Group("name").having("name = ?", "jinzhu").Find(&result)
+func (db *DB) having(query any, args ...any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.AddClause(clause.GroupBy{
 		Having: tx.Statement.BuildCondition(query, args...),
@@ -302,15 +307,15 @@ func (db *DB) Having(query interface{}, args ...interface{}) (tx *DB) {
 	return
 }
 
-// Order specify order when retrieving records from database
+// order specify order when retrieving records from database
 //
-//	db.Order("name DESC")
-//	db.Order(clause.OrderByColumn{Column: clause.Column{Name: "name"}, Desc: true})
-//	db.Order(clause.OrderBy{Columns: []clause.OrderByColumn{
+//	db.order("name DESC")
+//	db.order(clause.OrderByColumn{Column: clause.Column{Name: "name"}, Desc: true})
+//	db.order(clause.OrderBy{Columns: []clause.OrderByColumn{
 //		{Column: clause.Column{Name: "name"}, Desc: true},
 //		{Column: clause.Column{Name: "age"}, Desc: true},
 //	}})
-func (db *DB) Order(value interface{}) (tx *DB) {
+func (db *DB) order(value any) (tx *DB) {
 	tx = db.getInstance()
 
 	switch v := value.(type) {
@@ -346,15 +351,15 @@ func (db *DB) Limit(limit int) (tx *DB) {
 	return
 }
 
-// Offset specify the number of records to skip before starting to return the records
+// offset specify the number of records to skip before starting to return the records
 //
-// Offset conditions can be cancelled by using `Offset(-1)`.
+// offset conditions can be cancelled by using `offset(-1)`.
 //
 //	// select the third user
-//	db.Offset(2).First(&user)
+//	db.offset(2).First(&user)
 //	// select the first user by cancelling an earlier chained offset
-//	db.Offset(5).Offset(-1).First(&user)
-func (db *DB) Offset(offset int) (tx *DB) {
+//	db.offset(5).offset(-1).First(&user)
+func (db *DB) offset(offset int) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.AddClause(clause.Limit{Offset: offset})
 	return
@@ -388,77 +393,77 @@ func (db *DB) executeScopes() (tx *DB) {
 	return db
 }
 
-// Preload preload associations with given conditions
+// preload preload associations with given conditions
 //
 //	// get all users, and preload all non-cancelled orders
-//	db.Preload("Orders", "state NOT IN (?)", "cancelled").Find(&users)
-func (db *DB) Preload(query string, args ...interface{}) (tx *DB) {
+//	db.preload("Orders", "state NOT IN (?)", "cancelled").Find(&users)
+func (db *DB) preload(query string, args ...any) (tx *DB) {
 	tx = db.getInstance()
 	if tx.Statement.Preloads == nil {
-		tx.Statement.Preloads = map[string][]interface{}{}
+		tx.Statement.Preloads = map[string][]any{}
 	}
 	tx.Statement.Preloads[query] = args
 	return
 }
 
-// Attrs provide attributes used in [FirstOrCreate] or [FirstOrInit]
+// attrs provide attributes used in [FirstOrCreate] or [FirstOrInit]
 //
-// Attrs only adds attributes if the record is not found.
+// attrs only adds attributes if the record is not found.
 //
 //	// assign an email if the record is not found
-//	db.Where(User{Name: "non_existing"}).Attrs(User{Email: "fake@fake.org"}).FirstOrInit(&user)
+//	db.Where(User{Name: "non_existing"}).attrs(User{Email: "fake@fake.org"}).FirstOrInit(&user)
 //	// user -> User{Name: "non_existing", Email: "fake@fake.org"}
 //
 //	// assign an email if the record is not found, otherwise ignore provided email
-//	db.Where(User{Name: "jinzhu"}).Attrs(User{Email: "fake@fake.org"}).FirstOrInit(&user)
+//	db.Where(User{Name: "jinzhu"}).attrs(User{Email: "fake@fake.org"}).FirstOrInit(&user)
 //	// user -> User{Name: "jinzhu", Age: 20}
 //
 // [FirstOrCreate]: https://gorm.io/docs/advanced_query.html#FirstOrCreate
 // [FirstOrInit]: https://gorm.io/docs/advanced_query.html#FirstOrInit
-func (db *DB) Attrs(attrs ...interface{}) (tx *DB) {
+func (db *DB) attrs(attrs ...any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.attrs = attrs
 	return
 }
 
-// Assign provide attributes used in [FirstOrCreate] or [FirstOrInit]
+// assign provide attributes used in [FirstOrCreate] or [FirstOrInit]
 //
-// Assign adds attributes even if the record is found. If using FirstOrCreate, this means that
+// assign adds attributes even if the record is found. If using FirstOrCreate, this means that
 // records will be updated even if they are found.
 //
 //	// assign an email regardless of if the record is not found
-//	db.Where(User{Name: "non_existing"}).Assign(User{Email: "fake@fake.org"}).FirstOrInit(&user)
+//	db.Where(User{Name: "non_existing"}).assign(User{Email: "fake@fake.org"}).FirstOrInit(&user)
 //	// user -> User{Name: "non_existing", Email: "fake@fake.org"}
 //
 //	// assign email regardless of if record is found
-//	db.Where(User{Name: "jinzhu"}).Assign(User{Email: "fake@fake.org"}).FirstOrInit(&user)
+//	db.Where(User{Name: "jinzhu"}).assign(User{Email: "fake@fake.org"}).FirstOrInit(&user)
 //	// user -> User{Name: "jinzhu", Age: 20, Email: "fake@fake.org"}
 //
 // [FirstOrCreate]: https://gorm.io/docs/advanced_query.html#FirstOrCreate
 // [FirstOrInit]: https://gorm.io/docs/advanced_query.html#FirstOrInit
-func (db *DB) Assign(attrs ...interface{}) (tx *DB) {
+func (db *DB) assign(attrs ...any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.assigns = attrs
 	return
 }
 
-// Unscoped disables the global scope of soft deletion in a query.
+// unscoped disables the global scope of soft deletion in a query.
 // By default, GORM uses soft deletion, marking records as "deleted"
 // by setting a timestamp on a specific field (e.g., `deleted_at`).
-// Unscoped allows queries to include records marked as deleted,
+// unscoped allows queries to include records marked as deleted,
 // overriding the soft deletion behavior.
 // Example:
 //
 //	var users []User
-//	db.Unscoped().Find(&users)
+//	db.unscoped().Find(&users)
 //	// Retrieves all users, including deleted ones.
-func (db *DB) Unscoped() (tx *DB) {
+func (db *DB) unscoped() (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.Unscoped = true
 	return
 }
 
-func (db *DB) Raw(sql string, values ...interface{}) (tx *DB) {
+func (db *DB) Raw(sql string, values ...any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.SQL = strings.Builder{}
 

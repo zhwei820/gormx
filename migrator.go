@@ -20,7 +20,7 @@ func (db *DB) Migrator() Migrator {
 }
 
 // AutoMigrate run auto migration for given models
-func (db *DB) AutoMigrate(dst ...interface{}) error {
+func (db *DB) AutoMigrate(dst ...any) error {
 	return db.Migrator().AutoMigrate(dst...)
 }
 
@@ -67,7 +67,7 @@ type TableType interface {
 // Migrator migrator interface
 type Migrator interface {
 	// AutoMigrate
-	AutoMigrate(dst ...interface{}) error
+	AutoMigrate(dst ...any) error
 
 	// Database
 	CurrentDatabase() string
@@ -75,37 +75,37 @@ type Migrator interface {
 	GetTypeAliases(databaseTypeName string) []string
 
 	// Tables
-	CreateTable(dst ...interface{}) error
-	DropTable(dst ...interface{}) error
-	HasTable(dst interface{}) bool
-	RenameTable(oldName, newName interface{}) error
+	CreateTable(dst ...any) error
+	DropTable(dst ...any) error
+	HasTable(dst any) bool
+	RenameTable(oldName, newName any) error
 	GetTables() (tableList []string, err error)
-	TableType(dst interface{}) (TableType, error)
+	TableType(dst any) (TableType, error)
 
 	// Columns
-	AddColumn(dst interface{}, field string) error
-	DropColumn(dst interface{}, field string) error
-	AlterColumn(dst interface{}, field string) error
-	MigrateColumn(dst interface{}, field *schema.Field, columnType ColumnType) error
+	AddColumn(dst any, field string) error
+	DropColumn(dst any, field string) error
+	AlterColumn(dst any, field string) error
+	MigrateColumn(dst any, field *schema.Field, columnType ColumnType) error
 	// MigrateColumnUnique migrate column's UNIQUE constraint, it's part of MigrateColumn.
-	MigrateColumnUnique(dst interface{}, field *schema.Field, columnType ColumnType) error
-	HasColumn(dst interface{}, field string) bool
-	RenameColumn(dst interface{}, oldName, field string) error
-	ColumnTypes(dst interface{}) ([]ColumnType, error)
+	MigrateColumnUnique(dst any, field *schema.Field, columnType ColumnType) error
+	HasColumn(dst any, field string) bool
+	RenameColumn(dst any, oldName, field string) error
+	ColumnTypes(dst any) ([]ColumnType, error)
 
 	// Views
 	CreateView(name string, option ViewOption) error
 	DropView(name string) error
 
 	// Constraints
-	CreateConstraint(dst interface{}, name string) error
-	DropConstraint(dst interface{}, name string) error
-	HasConstraint(dst interface{}, name string) bool
+	CreateConstraint(dst any, name string) error
+	DropConstraint(dst any, name string) error
+	HasConstraint(dst any, name string) bool
 
 	// Indexes
-	CreateIndex(dst interface{}, name string) error
-	DropIndex(dst interface{}, name string) error
-	HasIndex(dst interface{}, name string) bool
-	RenameIndex(dst interface{}, oldName, newName string) error
-	GetIndexes(dst interface{}) ([]Index, error)
+	CreateIndex(dst any, name string) error
+	DropIndex(dst any, name string) error
+	HasIndex(dst any, name string) bool
+	RenameIndex(dst any, oldName, newName string) error
+	GetIndexes(dst any) ([]Index, error)
 }

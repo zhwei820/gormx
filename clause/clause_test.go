@@ -3,7 +3,6 @@ package clause_test
 import (
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 
 	"gorm.io/gorm"
@@ -14,11 +13,11 @@ import (
 
 var db, _ = gorm.Open(tests.DummyDialector{}, nil)
 
-func checkBuildClauses(t *testing.T, clauses []clause.Interface, result string, vars []interface{}) {
+func checkBuildClauses(t *testing.T, clauses []clause.Interface, result string, vars []any) {
 	var (
 		buildNames    []string
 		buildNamesMap = map[string]bool{}
-		user, _       = schema.Parse(&tests.User{}, &sync.Map{}, db.NamingStrategy)
+		user, _       = schema.Parse(&tests.User{}, &schema.Cache{}, db.NamingStrategy)
 		stmt          = gorm.Statement{DB: db, Table: user.Table, Schema: user, Clauses: map[string]clause.Clause{}}
 	)
 

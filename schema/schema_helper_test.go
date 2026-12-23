@@ -232,7 +232,7 @@ func checkEmbeddedRelations(t *testing.T, actual map[string]*schema.Relationship
 	}
 }
 
-func checkField(t *testing.T, s *schema.Schema, value reflect.Value, values map[string]interface{}) {
+func checkField(t *testing.T, s *schema.Schema, value reflect.Value, values map[string]any) {
 	for k, v := range values {
 		t.Run("CheckField/"+k, func(t *testing.T) {
 			fv, _ := s.FieldsByDBName[k].ValueOf(context.Background(), value)

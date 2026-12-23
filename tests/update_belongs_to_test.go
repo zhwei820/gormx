@@ -1,6 +1,7 @@
 package tests_test
 
 import (
+	"context"
 	"testing"
 
 	"gorm.io/gorm"
@@ -8,48 +9,54 @@ import (
 )
 
 func TestUpdateBelongsTo(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("update-belongs-to", Config{})
 
-	if err := DB.Create(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Create(ctx, &user); err != nil {
 		t.Fatalf("errors happened when create: %v", err)
+	}
+
+	loadUser := func(t *testing.T) User {
+		t.Helper()
+		u, err := gorm.G[User](DB).Preload(UserCols.CompanyRel.Preload(), UserCols.ManagerRel.Preload()).Where(UserCols.ID.Eq(user.ID)).First(ctx)
+		if err != nil {
+			t.Fatalf("errors happened when query: %v", err)
+		}
+		return u
 	}
 
 	user.Company = Company{Name: "company-belongs-to-association"}
 	user.Manager = &User{Name: "manager-belongs-to-association"}
-	if err := DB.Save(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Save(ctx, &user); err != nil {
 		t.Fatalf("errors happened when update: %v", err)
 	}
 
-	var user2 User
-	DB.Preload("Company").Preload("Manager").Find(&user2, "id = ?", user.ID)
+	user2 := loadUser(t)
 	CheckUser(t, user2, user)
 
 	user.Company.Name += "new"
 	user.Manager.Name += "new"
-	if err := DB.Save(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Save(ctx, &user); err != nil {
 		t.Fatalf("errors happened when update: %v", err)
 	}
 
-	var user3 User
-	DB.Preload("Company").Preload("Manager").Find(&user3, "id = ?", user.ID)
+	user3 := loadUser(t)
 	CheckUser(t, user2, user3)
 
-	if err := DB.Session(&gorm.Session{FullSaveAssociations: true}).Save(&user).Error; err != nil {
+	if err := gorm.G[User](DB.Session(&gorm.Session{FullSaveAssociations: true})).Save(ctx, &user); err != nil {
 		t.Fatalf("errors happened when update: %v", err)
 	}
 
-	var user4 User
-	DB.Preload("Company").Preload("Manager").Find(&user4, "id = ?", user.ID)
+	user4 := loadUser(t)
 	CheckUser(t, user4, user)
 
 	user.Company.Name += "new2"
 	user.Manager.Name += "new2"
-	if err := DB.Session(&gorm.Session{FullSaveAssociations: true}).Select("`Company`").Save(&user).Error; err != nil {
+	if err := gorm.G[User](DB.Session(&gorm.Session{FullSaveAssociations: true})).SelectRaw("`Company`").Save(ctx, &user); err != nil {
 		t.Fatalf("errors happened when update: %v", err)
 	}
 
-	var user5 User
-	DB.Preload("Company").Preload("Manager").Find(&user5, "id = ?", user.ID)
+	user5 := loadUser(t)
 	if user5.Manager.Name != user4.Manager.Name {
 		t.Errorf("should not update user's manager")
 	} else {

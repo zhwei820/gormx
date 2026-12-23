@@ -15,9 +15,9 @@ type Dialector interface {
 	Migrator(db *DB) Migrator
 	DataTypeOf(*schema.Field) string
 	DefaultValueOf(*schema.Field) clause.Expression
-	BindVarTo(writer clause.Writer, stmt *Statement, v interface{})
+	BindVarTo(writer clause.Writer, stmt *Statement, v any)
 	QuoteTo(clause.Writer, string)
-	Explain(sql string, vars ...interface{}) string
+	Explain(sql string, vars ...any) string
 }
 
 // Plugin GORM plugin interface
@@ -27,15 +27,15 @@ type Plugin interface {
 }
 
 type ParamsFilter interface {
-	ParamsFilter(ctx context.Context, sql string, params ...interface{}) (string, []interface{})
+	ParamsFilter(ctx context.Context, sql string, params ...any) (string, []any)
 }
 
 // ConnPool db conns pool interface
 type ConnPool interface {
 	PrepareContext(ctx context.Context, query string) (*sql.Stmt, error)
-	ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // SavePointerDialectorInterface save pointer interface
@@ -82,7 +82,7 @@ type Rows interface {
 	Columns() ([]string, error)
 	ColumnTypes() ([]*sql.ColumnType, error)
 	Next() bool
-	Scan(dest ...interface{}) error
+	Scan(dest ...any) error
 	Err() error
 	Close() error
 }

@@ -9,7 +9,6 @@ import (
 	"path"
 	"reflect"
 	"strings"
-	"sync"
 
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
@@ -58,7 +57,7 @@ type Schema struct {
 	err                       error
 	initialized               chan struct{}
 	namer                     Namer
-	cacheStore                *sync.Map
+	cacheStore                *Cache
 }
 
 func (schema *Schema) String() string {
@@ -131,12 +130,12 @@ var callbackTypes = []callbackType{
 }
 
 // Parse get data type from dialector
-func Parse(dest interface{}, cacheStore *sync.Map, namer Namer) (*Schema, error) {
+func Parse(dest any, cacheStore *Cache, namer Namer) (*Schema, error) {
 	return ParseWithSpecialTableName(dest, cacheStore, namer, "")
 }
 
 // ParseWithSpecialTableName get data type from dialector with extra schema table
-func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Namer, specialTableName string) (*Schema, error) {
+func ParseWithSpecialTableName(dest any, cacheStore *Cache, namer Namer, specialTableName string) (*Schema, error) {
 	if dest == nil {
 		return nil, fmt.Errorf("%w: %+v", ErrUnsupportedDataType, dest)
 	}
@@ -165,14 +164,10 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 
 	// Cache the Schema for performance,
 	// Use the modelType or modelType + schemaTable (if it present) as cache key.
-	var schemaCacheKey interface{} = modelType
-	if specialTableName != "" {
-		schemaCacheKey = fmt.Sprintf("%p-%s", modelType, specialTableName)
-	}
+	schemaCacheKey := cacheKey{modelType: modelType, table: specialTableName}
 
 	// Load exist schema cache, return if exists
-	if v, ok := cacheStore.Load(schemaCacheKey); ok {
-		s := v.(*Schema)
+	if s, ok := cacheStore.schemas.Load(schemaCacheKey); ok {
 		// Wait for the initialization of other goroutines to complete
 		<-s.initialized
 		return s, s.err
@@ -210,8 +205,7 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 	defer close(schema.initialized)
 
 	// Load exist schema cache, return if exists
-	if v, ok := cacheStore.Load(schemaCacheKey); ok {
-		s := v.(*Schema)
+	if s, ok := cacheStore.schemas.Load(schemaCacheKey); ok {
 		// Wait for the initialization of other goroutines to complete
 		<-s.initialized
 		return s, s.err
@@ -301,7 +295,7 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 		schema.PrimaryFieldDBNames = append(schema.PrimaryFieldDBNames, field.DBName)
 	}
 
-	_, embedded := schema.cacheStore.Load(embeddedCacheKey)
+	embedded := schema.cacheStore.embedded
 	relationshipFields := []*Field{}
 	for _, field := range schema.Fields {
 		if field.DataType != "" && field.HasDefaultValue && field.DefaultValueInterface == nil {
@@ -349,8 +343,7 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 	}
 
 	// Cache the schema
-	if v, loaded := cacheStore.LoadOrStore(schemaCacheKey, schema); loaded {
-		s := v.(*Schema)
+	if s, loaded := cacheStore.schemas.LoadOrStore(schemaCacheKey, schema); loaded {
 		// Wait for the initialization of other goroutines to complete
 		<-s.initialized
 		return s, s.err
@@ -359,7 +352,7 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 	defer func() {
 		if schema.err != nil {
 			logger.Default.Error(context.Background(), schema.err.Error())
-			cacheStore.Delete(modelType)
+			cacheStore.schemas.Delete(schemaCacheKey)
 		}
 	}()
 
@@ -390,7 +383,7 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 	return schema, schema.err
 }
 
-func getOrParse(dest interface{}, cacheStore *sync.Map, namer Namer) (*Schema, error) {
+func getOrParse(dest any, cacheStore *Cache, namer Namer) (*Schema, error) {
 	modelType := reflect.ValueOf(dest).Type()
 
 	if modelType.Kind() != reflect.Struct {
@@ -406,8 +399,8 @@ func getOrParse(dest interface{}, cacheStore *sync.Map, namer Namer) (*Schema, e
 		}
 	}
 
-	if v, ok := cacheStore.Load(modelType); ok {
-		return v.(*Schema), nil
+	if s, ok := cacheStore.schemas.Load(cacheKey{modelType: modelType}); ok {
+		return s, nil
 	}
 
 	return Parse(dest, cacheStore, namer)

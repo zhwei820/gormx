@@ -1,12 +1,15 @@
 package tests_test
 
 import (
+	"context"
 	"testing"
 
+	"gorm.io/gorm"
 	. "gorm.io/gorm/utils/tests"
 )
 
 func TestGroupBy(t *testing.T) {
+	ctx := context.Background()
 	users := []User{{
 		Name:     "groupby",
 		Age:      10,
@@ -37,13 +40,13 @@ func TestGroupBy(t *testing.T) {
 		Active:   true,
 	}}
 
-	if err := DB.Create(&users).Error; err != nil {
+	if err := gorm.G[User](DB).CreateInBatches(ctx, &users, len(users)); err != nil {
 		t.Errorf("errors happened when create: %v", err)
 	}
 
 	var name string
 	var total int
-	if err := DB.Model(&User{}).Select("name, sum(age)").Where("name = ?", "groupby").Group("name").Row().Scan(&name, &total); err != nil {
+	if err := gorm.G[User](DB).SelectRaw("name, sum(age)").Where(UserCols.Name.Eq("groupby")).Group(UserCols.Name.Column).Row(ctx).Scan(&name, &total); err != nil {
 		t.Errorf("no error should happen, but got %v", err)
 	}
 
@@ -51,7 +54,7 @@ func TestGroupBy(t *testing.T) {
 		t.Errorf("name should be groupby, but got %v, total should be 60, but got %v", name, total)
 	}
 
-	if err := DB.Model(&User{}).Select("name, sum(age)").Where("name = ?", "groupby").Group("users.name").Row().Scan(&name, &total); err != nil {
+	if err := gorm.G[User](DB).SelectRaw("name, sum(age)").Where(UserCols.Name.Eq("groupby")).GroupRaw("users.name").Row(ctx).Scan(&name, &total); err != nil {
 		t.Errorf("no error should happen, but got %v", err)
 	}
 
@@ -59,7 +62,7 @@ func TestGroupBy(t *testing.T) {
 		t.Errorf("name should be groupby, but got %v, total should be 60, but got %v", name, total)
 	}
 
-	if err := DB.Model(&User{}).Select("name, sum(age) as total").Where("name LIKE ?", "groupby%").Group("name").Having("name = ?", "groupby1").Row().Scan(&name, &total); err != nil {
+	if err := gorm.G[User](DB).SelectRaw("name, sum(age) as total").Where(gorm.Like(UserCols.Name, "groupby%")).Group(UserCols.Name.Column).Having(UserCols.Name.Eq("groupby1")).Row(ctx).Scan(&name, &total); err != nil {
 		t.Errorf("no error should happen, but got %v", err)
 	}
 
@@ -67,20 +70,22 @@ func TestGroupBy(t *testing.T) {
 		t.Errorf("name should be groupby, but got %v, total should be 660, but got %v", name, total)
 	}
 
-	result := struct {
+	type groupResult struct {
 		Name  string
 		Total int64
-	}{}
+	}
 
-	if err := DB.Model(&User{}).Select("name, sum(age) as total").Where("name LIKE ?", "groupby%").Group("name").Having("name = ?", "groupby1").Find(&result).Error; err != nil {
+	results, err := gorm.ScanAs[groupResult](ctx, gorm.G[User](DB).SelectRaw("name, sum(age) as total").WhereRaw("name LIKE ?", "groupby%").GroupRaw("name").HavingRaw("name = ?", "groupby1"))
+	if err != nil {
 		t.Errorf("no error should happen, but got %v", err)
 	}
 
-	if result.Name != "groupby1" || result.Total != 660 {
-		t.Errorf("name should be groupby, total should be 660, but got %+v", result)
+	if len(results) != 1 || results[0].Name != "groupby1" || results[0].Total != 660 {
+		t.Errorf("name should be groupby, total should be 660, but got %+v", results)
 	}
 
-	if err := DB.Model(&User{}).Select("name, sum(age) as total").Where("name LIKE ?", "groupby%").Group("name").Having("name = ?", "groupby1").Scan(&result).Error; err != nil {
+	result, err := gorm.ScanInto[groupResult](ctx, gorm.G[User](DB).SelectRaw("name, sum(age) as total").WhereRaw("name LIKE ?", "groupby%").GroupRaw("name").HavingRaw("name = ?", "groupby1"))
+	if err != nil {
 		t.Errorf("no error should happen, but got %v", err)
 	}
 
@@ -89,7 +94,7 @@ func TestGroupBy(t *testing.T) {
 	}
 
 	var active bool
-	if err := DB.Model(&User{}).Select("name, active, sum(age)").Where("name = ? and active = ?", "groupby", true).Group("name").Group("active").Row().Scan(&name, &active, &total); err != nil {
+	if err := gorm.G[User](DB).SelectRaw("name, active, sum(age)").Where(UserCols.Name.Eq("groupby"), UserCols.Active.Eq(true)).Group(UserCols.Name.Column).Group(UserCols.Active.Column).Row(ctx).Scan(&name, &active, &total); err != nil {
 		t.Errorf("no error should happen, but got %v", err)
 	}
 
@@ -98,7 +103,8 @@ func TestGroupBy(t *testing.T) {
 	}
 
 	if DB.Dialector.Name() == "mysql" {
-		if err := DB.Model(&User{}).Select("name, age as total").Where("name LIKE ?", "groupby%").Having("total > ?", 300).Scan(&result).Error; err != nil {
+		result, err := gorm.ScanInto[groupResult](ctx, gorm.G[User](DB).SelectRaw("name, age as total").WhereRaw("name LIKE ?", "groupby%").HavingRaw("total > ?", 300))
+		if err != nil {
 			t.Errorf("no error should happen, but got %v", err)
 		}
 

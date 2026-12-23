@@ -2,7 +2,7 @@ package clause
 
 type Values struct {
 	Columns []Column
-	Values  [][]interface{}
+	Values  [][]any
 }
 
 // Name from clause name

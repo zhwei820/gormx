@@ -18,7 +18,7 @@ func SetupUpdateReflectValue(db *gorm.DB) {
 				db.Statement.ReflectValue = db.Statement.ReflectValue.Elem()
 			}
 
-			if dest, ok := db.Statement.Dest.(map[string]interface{}); ok {
+			if dest, ok := db.Statement.Dest.(map[string]any); ok {
 				for _, rel := range db.Statement.Schema.Relationships.BelongsTo {
 					if _, ok := dest[rel.Name]; ok {
 						db.AddError(rel.Field.Set(db.Statement.Context, db.Statement.ReflectValue, dest[rel.Name]))
@@ -32,23 +32,10 @@ func SetupUpdateReflectValue(db *gorm.DB) {
 // BeforeUpdate before update hooks
 func BeforeUpdate(db *gorm.DB) {
 	if db.Error == nil && db.Statement.Schema != nil && !db.Statement.SkipHooks && (db.Statement.Schema.BeforeSave || db.Statement.Schema.BeforeUpdate) {
-		callMethod(db, func(value interface{}, tx *gorm.DB) (called bool) {
-			if db.Statement.Schema.BeforeSave {
-				if i, ok := value.(BeforeSaveInterface); ok {
-					called = true
-					db.AddError(i.BeforeSave(tx))
-				}
-			}
-
-			if db.Statement.Schema.BeforeUpdate {
-				if i, ok := value.(BeforeUpdateInterface); ok {
-					called = true
-					db.AddError(i.BeforeUpdate(tx))
-				}
-			}
-
-			return called
-		})
+		callHooks(db,
+			hook(db.Statement.Schema.BeforeSave, BeforeSaveInterface.BeforeSave),
+			hook(db.Statement.Schema.BeforeUpdate, BeforeUpdateInterface.BeforeUpdate),
+		)
 	}
 }
 
@@ -121,23 +108,10 @@ func Update(config *Config) func(db *gorm.DB) {
 // AfterUpdate after update hooks
 func AfterUpdate(db *gorm.DB) {
 	if db.Error == nil && db.Statement.Schema != nil && !db.Statement.SkipHooks && (db.Statement.Schema.AfterSave || db.Statement.Schema.AfterUpdate) {
-		callMethod(db, func(value interface{}, tx *gorm.DB) (called bool) {
-			if db.Statement.Schema.AfterUpdate {
-				if i, ok := value.(AfterUpdateInterface); ok {
-					called = true
-					db.AddError(i.AfterUpdate(tx))
-				}
-			}
-
-			if db.Statement.Schema.AfterSave {
-				if i, ok := value.(AfterSaveInterface); ok {
-					called = true
-					db.AddError(i.AfterSave(tx))
-				}
-			}
-
-			return called
-		})
+		callHooks(db,
+			hook(db.Statement.Schema.AfterUpdate, AfterUpdateInterface.AfterUpdate),
+			hook(db.Statement.Schema.AfterSave, AfterSaveInterface.AfterSave),
+		)
 	}
 }
 
@@ -145,12 +119,12 @@ func AfterUpdate(db *gorm.DB) {
 func ConvertToAssignments(stmt *gorm.Statement) (set clause.Set) {
 	var (
 		selectColumns, restricted = stmt.SelectAndOmitColumns(false, true)
-		assignValue               func(field *schema.Field, value interface{})
+		assignValue               func(field *schema.Field, value any)
 	)
 
 	switch stmt.ReflectValue.Kind() {
 	case reflect.Slice, reflect.Array:
-		assignValue = func(field *schema.Field, value interface{}) {
+		assignValue = func(field *schema.Field, value any) {
 			for i := 0; i < stmt.ReflectValue.Len(); i++ {
 				if stmt.ReflectValue.CanAddr() {
 					field.Set(stmt.Context, stmt.ReflectValue.Index(i), value)
@@ -158,13 +132,13 @@ func ConvertToAssignments(stmt *gorm.Statement) (set clause.Set) {
 			}
 		}
 	case reflect.Struct:
-		assignValue = func(field *schema.Field, value interface{}) {
+		assignValue = func(field *schema.Field, value any) {
 			if stmt.ReflectValue.CanAddr() {
 				field.Set(stmt.Context, stmt.ReflectValue, value)
 			}
 		}
 	default:
-		assignValue = func(field *schema.Field, value interface{}) {
+		assignValue = func(field *schema.Field, value any) {
 		}
 	}
 
@@ -203,7 +177,7 @@ func ConvertToAssignments(stmt *gorm.Statement) (set clause.Set) {
 	}
 
 	switch value := updatingValue.Interface().(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		set = make([]clause.Assignment, 0, len(value))
 
 		keys := make([]string, 0, len(value))
@@ -215,7 +189,7 @@ func ConvertToAssignments(stmt *gorm.Statement) (set clause.Set) {
 		for _, k := range keys {
 			kv := value[k]
 			if _, ok := kv.(*gorm.DB); ok {
-				kv = []interface{}{kv}
+				kv = []any{kv}
 			}
 
 			if stmt.Schema != nil {

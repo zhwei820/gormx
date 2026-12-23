@@ -2,7 +2,6 @@ package schema_test
 
 import (
 	"strings"
-	"sync"
 	"testing"
 
 	"gorm.io/gorm"
@@ -11,7 +10,7 @@ import (
 )
 
 func TestParseSchema(t *testing.T) {
-	user, err := schema.Parse(&tests.User{}, &sync.Map{}, schema.NamingStrategy{})
+	user, err := schema.Parse(&tests.User{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse user, got error %v", err)
 	}
@@ -25,7 +24,7 @@ func TestParseSchemaWithMap(t *testing.T) {
 		Attrs map[string]string `gorm:"type:Map(String,String);"`
 	}
 
-	user, err := schema.Parse(&User{}, &sync.Map{}, schema.NamingStrategy{})
+	user, err := schema.Parse(&User{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse user with map, got error %v", err)
 	}
@@ -36,7 +35,7 @@ func TestParseSchemaWithMap(t *testing.T) {
 }
 
 func TestParseSchemaWithPointerFields(t *testing.T) {
-	user, err := schema.Parse(&User{}, &sync.Map{}, schema.NamingStrategy{})
+	user, err := schema.Parse(&User{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse pointer user, got error %v", err)
 	}
@@ -133,7 +132,7 @@ func checkUserSchema(t *testing.T, user *schema.Schema) {
 }
 
 func TestParseSchemaWithAdvancedDataType(t *testing.T) {
-	user, err := schema.Parse(&AdvancedDataTypeUser{}, &sync.Map{}, schema.NamingStrategy{})
+	user, err := schema.Parse(&AdvancedDataTypeUser{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse pointer user, got error %v", err)
 	}
@@ -168,7 +167,7 @@ func (CustomizeTable) TableName() string {
 }
 
 func TestCustomizeTableName(t *testing.T) {
-	customize, err := schema.Parse(&CustomizeTable{}, &sync.Map{}, schema.NamingStrategy{})
+	customize, err := schema.Parse(&CustomizeTable{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse pointer user, got error %v", err)
 	}
@@ -179,7 +178,7 @@ func TestCustomizeTableName(t *testing.T) {
 }
 
 func TestNestedModel(t *testing.T) {
-	versionUser, err := schema.Parse(&VersionUser{}, &sync.Map{}, schema.NamingStrategy{})
+	versionUser, err := schema.Parse(&VersionUser{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse nested user, got error %v", err)
 	}
@@ -217,7 +216,7 @@ func TestEmbeddedStruct(t *testing.T) {
 		Base Company `gorm:"embedded;embeddedPrefix:company_"`
 	}
 
-	cropSchema, err := schema.Parse(&Corp{}, &sync.Map{}, schema.NamingStrategy{})
+	cropSchema, err := schema.Parse(&Corp{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse embedded struct with primary key, got error %v", err)
 	}
@@ -285,7 +284,7 @@ func TestEmbeddedStructForCustomizedNamingStrategy(t *testing.T) {
 		Base Company `gorm:"embedded;embeddedPrefix:company_"`
 	}
 
-	cropSchema, err := schema.Parse(&Corp{}, &sync.Map{}, CustomizedNamingStrategy{schema.NamingStrategy{}})
+	cropSchema, err := schema.Parse(&Corp{}, &schema.Cache{}, CustomizedNamingStrategy{schema.NamingStrategy{}})
 	if err != nil {
 		t.Fatalf("failed to parse embedded struct with primary key, got error %v", err)
 	}
@@ -324,7 +323,7 @@ func TestCompositePrimaryKeyWithAutoIncrement(t *testing.T) {
 		Name         string
 	}
 
-	product, err := schema.Parse(&Product{}, &sync.Map{}, schema.NamingStrategy{})
+	product, err := schema.Parse(&Product{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse product struct with composite primary key, got error %v", err)
 	}
@@ -341,7 +340,7 @@ func TestCompositePrimaryKeyWithAutoIncrement(t *testing.T) {
 		f.Readable = true
 	})
 
-	productNonAutoIncrement, err := schema.Parse(&ProductNonAutoIncrement{}, &sync.Map{}, schema.NamingStrategy{})
+	productNonAutoIncrement, err := schema.Parse(&ProductNonAutoIncrement{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse productNonAutoIncrement struct with composite primary key, got error %v", err)
 	}

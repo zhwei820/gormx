@@ -1,7 +1,6 @@
 package clause_test
 
 import (
-	"sync"
 	"testing"
 
 	"gorm.io/gorm"
@@ -90,7 +89,7 @@ func TestJoin(t *testing.T) {
 	}
 	for _, result := range results {
 		t.Run(result.name, func(t *testing.T) {
-			user, _ := schema.Parse(&tests.User{}, &sync.Map{}, db.NamingStrategy)
+			user, _ := schema.Parse(&tests.User{}, &schema.Cache{}, db.NamingStrategy)
 			stmt := &gorm.Statement{DB: db, Table: user.Table, Schema: user, Clauses: map[string]clause.Clause{}}
 			result.join.Build(stmt)
 			if result.sql != stmt.SQL.String() {

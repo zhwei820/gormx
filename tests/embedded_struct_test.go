@@ -1,6 +1,7 @@
 package tests_test
 
 import (
+	"context"
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
@@ -66,27 +67,30 @@ func TestEmbeddedStruct(t *testing.T) {
 		}
 	}
 
+	ctx := context.Background()
+	hnTitle := gorm.Col(func(p *HNPost) *string { return &p.Title })
+	egTitle := gorm.Col(func(p *EngadgetPost) *string { return &p.BasePost.Title })
+	egAuthorName := gorm.ColNamed[EngadgetPost, string]("Author.Name")
+
 	// save embedded struct
-	DB.Save(&HNPost{BasePost: BasePost{Title: "news"}})
-	DB.Save(&HNPost{BasePost: BasePost{Title: "hn_news"}})
-	var news HNPost
-	if err := DB.First(&news, "title = ?", "hn_news").Error; err != nil {
+	gorm.G[HNPost](DB).Save(ctx, &HNPost{BasePost: BasePost{Title: "news"}})
+	gorm.G[HNPost](DB).Save(ctx, &HNPost{BasePost: BasePost{Title: "hn_news"}})
+	if news, err := gorm.G[HNPost](DB).Where(hnTitle.Eq("hn_news")).First(ctx); err != nil {
 		t.Errorf("no error should happen when query with embedded struct, but got %v", err)
 	} else if news.Title != "hn_news" {
 		t.Errorf("embedded struct's value should be scanned correctly")
 	}
 
-	DB.Save(&EngadgetPost{BasePost: BasePost{Title: "engadget_news"}, Author: &Author{Name: "Edward"}})
-	DB.Save(&EngadgetPost{BasePost: BasePost{Title: "engadget_article"}, Author: &Author{Name: "George"}})
-	var egNews EngadgetPost
-	if err := DB.First(&egNews, "title = ?", "engadget_news").Error; err != nil {
+	gorm.G[EngadgetPost](DB).Save(ctx, &EngadgetPost{BasePost: BasePost{Title: "engadget_news"}, Author: &Author{Name: "Edward"}})
+	gorm.G[EngadgetPost](DB).Save(ctx, &EngadgetPost{BasePost: BasePost{Title: "engadget_article"}, Author: &Author{Name: "George"}})
+	if egNews, err := gorm.G[EngadgetPost](DB).Where(egTitle.Eq("engadget_news")).First(ctx); err != nil {
 		t.Errorf("no error should happen when query with embedded struct, but got %v", err)
 	} else if egNews.BasePost.Title != "engadget_news" {
 		t.Errorf("embedded struct's value should be scanned correctly")
 	}
 
-	var egPosts []EngadgetPost
-	if err := DB.Order("author_name asc").Find(&egPosts).Error; err != nil {
+	egPosts, err := gorm.G[EngadgetPost](DB).Order(egAuthorName.Asc()).Find(ctx)
+	if err != nil {
 		t.Fatalf("no error should happen when query with embedded struct, but got %v", err)
 	}
 	expectAuthors := []string{"Edward", "George"}
@@ -127,10 +131,12 @@ func TestEmbeddedPointerTypeStruct(t *testing.T) {
 		t.Fatalf("failed to auto migrate, got error: %v", err)
 	}
 
-	DB.Create(&HNPost{BasePost: &BasePost{Title: "embedded_pointer_type"}})
+	ctx := context.Background()
+	title := gorm.ColNamed[HNPost, string]("BasePost.Title")
+	gorm.G[HNPost](DB).Create(ctx, &HNPost{BasePost: &BasePost{Title: "embedded_pointer_type"}})
 
-	var hnPost HNPost
-	if err := DB.First(&hnPost, "title = ?", "embedded_pointer_type").Error; err != nil {
+	hnPost, err := gorm.G[HNPost](DB).Where(title.Eq("embedded_pointer_type")).First(ctx)
+	if err != nil {
 		t.Errorf("No error should happen when find embedded pointer type, but got %v", err)
 	}
 
@@ -153,10 +159,9 @@ func TestEmbeddedPointerTypeStruct(t *testing.T) {
 			BirthdayPtr: nil,
 		},
 	}
-	DB.Create(&NewPost)
+	gorm.G[HNPost](DB).Create(ctx, &NewPost)
 
-	hnPost = HNPost{}
-	if err := DB.First(&hnPost, "title = ?", NewPost.Title).Error; err != nil {
+	if hnPost, err = gorm.G[HNPost](DB).Where(title.Eq(NewPost.Title)).First(ctx); err != nil {
 		t.Errorf("No error should happen when find embedded pointer type, but got %v", err)
 	}
 
@@ -230,7 +235,7 @@ func TestEmbeddedScanValuer(t *testing.T) {
 
 	hnPost := HNPost{Content: Content{Content: "hello world"}}
 
-	if err := DB.Create(&hnPost).Error; err != nil {
+	if err := gorm.G[HNPost](DB).Create(context.Background(), &hnPost); err != nil {
 		t.Errorf("Failed to create got error %v", err)
 	}
 }
@@ -276,7 +281,7 @@ func TestEmbeddedTagSetting(t *testing.T) {
 	AssertEqual(t, err, nil)
 
 	t1 := EmbeddedTag{Name: "embedded_tag"}
-	err = DB.Save(&t1).Error
+	err = gorm.G[EmbeddedTag](DB).Save(context.Background(), &t1)
 	AssertEqual(t, err, nil)
 	if t1.Tag1.Id == 0 {
 		t.Errorf("embedded struct's primary field should be rewritten")

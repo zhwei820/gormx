@@ -11,11 +11,12 @@ import (
 	"math"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
+
+	"gorm.io/gorm/internal/syncx"
 )
 
-var serializerMap = sync.Map{}
+var serializerMap syncx.Map[string, SerializerInterface]
 
 // RegisterSerializer register serializer
 func RegisterSerializer(name string, serializer SerializerInterface) {
@@ -24,11 +25,7 @@ func RegisterSerializer(name string, serializer SerializerInterface) {
 
 // GetSerializer get serializer
 func GetSerializer(name string) (serializer SerializerInterface, ok bool) {
-	v, ok := serializerMap.Load(strings.ToLower(name))
-	if ok {
-		serializer, ok = v.(SerializerInterface)
-	}
-	return serializer, ok
+	return serializerMap.Load(strings.ToLower(name))
 }
 
 func init() {
@@ -44,12 +41,12 @@ type serializer struct {
 	SerializeValuer SerializerValuerInterface
 	Destination     reflect.Value
 	Context         context.Context
-	value           interface{}
-	fieldValue      interface{}
+	value           any
+	fieldValue      any
 }
 
 // Scan implements sql.Scanner interface
-func (s *serializer) Scan(value interface{}) error {
+func (s *serializer) Scan(value any) error {
 	s.value = value
 	return nil
 }
@@ -61,20 +58,20 @@ func (s serializer) Value() (driver.Value, error) {
 
 // SerializerInterface serializer interface
 type SerializerInterface interface {
-	Scan(ctx context.Context, field *Field, dst reflect.Value, dbValue interface{}) error
+	Scan(ctx context.Context, field *Field, dst reflect.Value, dbValue any) error
 	SerializerValuerInterface
 }
 
 // SerializerValuerInterface serializer valuer interface
 type SerializerValuerInterface interface {
-	Value(ctx context.Context, field *Field, dst reflect.Value, fieldValue interface{}) (interface{}, error)
+	Value(ctx context.Context, field *Field, dst reflect.Value, fieldValue any) (any, error)
 }
 
 // JSONSerializer json serializer
 type JSONSerializer struct{}
 
 // Scan implements serializer interface
-func (JSONSerializer) Scan(ctx context.Context, field *Field, dst reflect.Value, dbValue interface{}) (err error) {
+func (JSONSerializer) Scan(ctx context.Context, field *Field, dst reflect.Value, dbValue any) (err error) {
 	fieldValue := reflect.New(field.FieldType)
 
 	if dbValue != nil {
@@ -101,7 +98,7 @@ func (JSONSerializer) Scan(ctx context.Context, field *Field, dst reflect.Value,
 }
 
 // Value implements serializer interface
-func (JSONSerializer) Value(ctx context.Context, field *Field, dst reflect.Value, fieldValue interface{}) (interface{}, error) {
+func (JSONSerializer) Value(ctx context.Context, field *Field, dst reflect.Value, fieldValue any) (any, error) {
 	result, err := json.Marshal(fieldValue)
 	if string(result) == "null" {
 		if field.TagSettings["NOT NULL"] != "" {
@@ -116,7 +113,7 @@ func (JSONSerializer) Value(ctx context.Context, field *Field, dst reflect.Value
 type UnixSecondSerializer struct{}
 
 // Scan implements serializer interface
-func (UnixSecondSerializer) Scan(ctx context.Context, field *Field, dst reflect.Value, dbValue interface{}) (err error) {
+func (UnixSecondSerializer) Scan(ctx context.Context, field *Field, dst reflect.Value, dbValue any) (err error) {
 	t := sql.NullTime{}
 	if err = t.Scan(dbValue); err == nil && t.Valid {
 		err = field.Set(ctx, dst, t.Time.Unix())
@@ -126,7 +123,7 @@ func (UnixSecondSerializer) Scan(ctx context.Context, field *Field, dst reflect.
 }
 
 // Value implements serializer interface
-func (UnixSecondSerializer) Value(ctx context.Context, field *Field, dst reflect.Value, fieldValue interface{}) (result interface{}, err error) {
+func (UnixSecondSerializer) Value(ctx context.Context, field *Field, dst reflect.Value, fieldValue any) (result any, err error) {
 	rv := reflect.ValueOf(fieldValue)
 	switch fieldValue.(type) {
 	case int, int8, int16, int32, int64:
@@ -161,7 +158,7 @@ func (UnixSecondSerializer) Value(ctx context.Context, field *Field, dst reflect
 type GobSerializer struct{}
 
 // Scan implements serializer interface
-func (GobSerializer) Scan(ctx context.Context, field *Field, dst reflect.Value, dbValue interface{}) (err error) {
+func (GobSerializer) Scan(ctx context.Context, field *Field, dst reflect.Value, dbValue any) (err error) {
 	fieldValue := reflect.New(field.FieldType)
 
 	if dbValue != nil {
@@ -182,7 +179,7 @@ func (GobSerializer) Scan(ctx context.Context, field *Field, dst reflect.Value, 
 }
 
 // Value implements serializer interface
-func (GobSerializer) Value(ctx context.Context, field *Field, dst reflect.Value, fieldValue interface{}) (interface{}, error) {
+func (GobSerializer) Value(ctx context.Context, field *Field, dst reflect.Value, fieldValue any) (any, error) {
 	buf := new(bytes.Buffer)
 	err := gob.NewEncoder(buf).Encode(fieldValue)
 	return buf.Bytes(), err

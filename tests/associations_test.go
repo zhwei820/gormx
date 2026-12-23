@@ -1,6 +1,7 @@
 package tests_test
 
 import (
+	"context"
 	"testing"
 
 	"gorm.io/gorm"
@@ -9,28 +10,9 @@ import (
 	. "gorm.io/gorm/utils/tests"
 )
 
-func AssertAssociationCount(t *testing.T, data interface{}, name string, result int64, reason string) {
-	if count := DB.Model(data).Association(name).Count(); count != result {
-		t.Fatalf("invalid %v count %v, expects: %v got %v", name, reason, result, count)
-	}
-
-	var newUser User
-	if user, ok := data.(User); ok {
-		DB.Find(&newUser, "id = ?", user.ID)
-	} else if user, ok := data.(*User); ok {
-		DB.Find(&newUser, "id = ?", user.ID)
-	}
-
-	if newUser.ID != 0 {
-		if count := DB.Model(&newUser).Association(name).Count(); count != result {
-			t.Fatalf("invalid %v count %v, expects: %v got %v", name, reason, result, count)
-		}
-	}
-}
-
 func TestInvalidAssociation(t *testing.T) {
 	user := *GetUser("invalid", Config{Company: true, Manager: true})
-	if err := DB.Model(&user).Association("Invalid").Find(&user.Company).Error; err == nil {
+	if _, err := gorm.RelNamed[User, Company]("Invalid").Of(DB, &user).Find(context.Background()); err == nil {
 		t.Fatalf("should return errors for invalid association, but got nil")
 	}
 }
@@ -47,6 +29,9 @@ func TestAssociationNotNullClear(t *testing.T) {
 		Profiles []Profile
 	}
 
+	memberProfiles := gorm.RelMany(func(m *Member) *[]Profile { return &m.Profiles })
+	ctx := context.Background()
+
 	DB.Migrator().DropTable(&Member{}, &Profile{})
 
 	if err := DB.AutoMigrate(&Member{}, &Profile{}); err != nil {
@@ -61,11 +46,11 @@ func TestAssociationNotNullClear(t *testing.T) {
 		}},
 	}
 
-	if err := DB.Create(&member).Error; err != nil {
+	if err := gorm.G[Member](DB).Create(ctx, member); err != nil {
 		t.Fatalf("Failed to create test data, got error: %v", err)
 	}
 
-	if err := DB.Model(member).Association("Profiles").Clear(); err == nil {
+	if err := memberProfiles.Of(DB, member).Clear(ctx); err == nil {
 		t.Fatalf("No error occurred during clearind not null association")
 	}
 }
@@ -92,37 +77,37 @@ func TestForeignKeyConstraints(t *testing.T) {
 		t.Fatalf("Failed to migrate, got error: %v", err)
 	}
 
+	ctx := context.Background()
 	member := Member{Refer: 1, Name: "foreign_key_constraints", Profile: Profile{Name: "my_profile"}}
 
-	DB.Create(&member)
+	gorm.G[Member](DB).Create(ctx, &member)
 
-	var profile Profile
-	if err := DB.First(&profile, "id = ?", member.Profile.ID).Error; err != nil {
+	profile, err := gorm.G[Profile](DB).Where(gorm.PK[Profile](member.Profile.ID)).First(ctx)
+	if err != nil {
 		t.Fatalf("failed to find profile, got error: %v", err)
 	} else if profile.MemberID != member.ID {
 		t.Fatalf("member id is not equal: expects: %v, got: %v", member.ID, profile.MemberID)
 	}
 
 	member.Profile = Profile{}
-	DB.Model(&member).Update("Refer", 100)
+	gorm.G[Member](DB).UpdateObj(ctx, &member, gorm.Col(func(m *Member) *uint { return &m.Refer }).Set(100))
 
-	var profile2 Profile
-	if err := DB.First(&profile2, "id = ?", profile.ID).Error; err != nil {
+	profile2, err := gorm.G[Profile](DB).Where(gorm.PK[Profile](profile.ID)).First(ctx)
+	if err != nil {
 		t.Fatalf("failed to find profile, got error: %v", err)
 	} else if profile2.MemberID != 100 {
 		t.Fatalf("member id is not equal: expects: %v, got: %v", 100, profile2.MemberID)
 	}
 
-	if r := DB.Delete(&member); r.Error != nil || r.RowsAffected != 1 {
-		t.Fatalf("Should delete member, got error: %v, affected: %v", r.Error, r.RowsAffected)
+	if rows, err := gorm.G[Member](DB).DeleteObj(ctx, &member); err != nil || rows != 1 {
+		t.Fatalf("Should delete member, got error: %v, affected: %v", err, rows)
 	}
 
-	var result Member
-	if err := DB.First(&result, member.ID).Error; err == nil {
+	if _, err := gorm.G[Member](DB).Where(gorm.PK[Member](member.ID)).First(ctx); err == nil {
 		t.Fatalf("Should not find deleted member")
 	}
 
-	if err := DB.First(&profile2, profile.ID).Error; err == nil {
+	if _, err := gorm.G[Profile](DB).Where(gorm.PK[Profile](profile.ID)).First(ctx); err == nil {
 		t.Fatalf("Should not find deleted profile")
 	}
 }
@@ -149,36 +134,36 @@ func TestForeignKeyConstraintsBelongsTo(t *testing.T) {
 		t.Fatalf("Failed to migrate, got error: %v", err)
 	}
 
+	ctx := context.Background()
 	member := Member{Name: "foreign_key_constraints_belongs_to", Profile: Profile{Name: "my_profile_belongs_to", Refer: 1}}
 
-	DB.Create(&member)
+	gorm.G[Member](DB).Create(ctx, &member)
 
-	var profile Profile
-	if err := DB.First(&profile, "id = ?", member.Profile.ID).Error; err != nil {
+	profile, err := gorm.G[Profile](DB).Where(gorm.PK[Profile](member.Profile.ID)).First(ctx)
+	if err != nil {
 		t.Fatalf("failed to find profile, got error: %v", err)
 	} else if profile.Refer != member.ProfileID {
 		t.Fatalf("member id is not equal: expects: %v, got: %v", profile.Refer, member.ProfileID)
 	}
 
-	DB.Model(&profile).Update("Refer", 100)
+	gorm.G[Profile](DB).UpdateObj(ctx, &profile, gorm.Col(func(p *Profile) *uint { return &p.Refer }).Set(100))
 
-	var member2 Member
-	if err := DB.First(&member2, "id = ?", member.ID).Error; err != nil {
+	member2, err := gorm.G[Member](DB).Where(gorm.PK[Member](member.ID)).First(ctx)
+	if err != nil {
 		t.Fatalf("failed to find member, got error: %v", err)
 	} else if member2.ProfileID != 100 {
 		t.Fatalf("member id is not equal: expects: %v, got: %v", 100, member2.ProfileID)
 	}
 
-	if r := DB.Delete(&profile); r.Error != nil || r.RowsAffected != 1 {
-		t.Fatalf("Should delete member, got error: %v, affected: %v", r.Error, r.RowsAffected)
+	if rows, err := gorm.G[Profile](DB).DeleteObj(ctx, &profile); err != nil || rows != 1 {
+		t.Fatalf("Should delete member, got error: %v, affected: %v", err, rows)
 	}
 
-	var result Member
-	if err := DB.First(&result, member.ID).Error; err == nil {
+	if _, err := gorm.G[Member](DB).Where(gorm.PK[Member](member.ID)).First(ctx); err == nil {
 		t.Fatalf("Should not find deleted member")
 	}
 
-	if err := DB.First(&profile, profile.ID).Error; err == nil {
+	if _, err := gorm.G[Profile](DB).Where(gorm.PK[Profile](profile.ID)).First(ctx); err == nil {
 		t.Fatalf("Should not find deleted profile")
 	}
 }
@@ -192,23 +177,22 @@ func TestFullSaveAssociations(t *testing.T) {
 		PercentOff: 0.0,
 	}
 
-	err := DB.
-		Session(&gorm.Session{FullSaveAssociations: true}).
-		Create(coupon).Error
+	ctx := context.Background()
+	err := gorm.G[Coupon](DB.Session(&gorm.Session{FullSaveAssociations: true})).Create(ctx, coupon)
 	if err != nil {
 		t.Errorf("Failed, got error: %v", err)
 	}
 
-	if DB.First(&Coupon{}, "id = ?", coupon.ID).Error != nil {
+	if _, err := gorm.G[Coupon](DB).Where(CouponCols.ID.Eq(coupon.ID)).First(ctx); err != nil {
 		t.Errorf("Failed to query saved coupon")
 	}
 
-	if DB.First(&CouponProduct{}, "coupon_id = ? AND product_id = ?", coupon.ID, "full-save-association-product1").Error != nil {
+	if _, err := gorm.G[CouponProduct](DB).Where(CouponProductCols.CouponId.Eq(coupon.ID), CouponProductCols.ProductId.Eq("full-save-association-product1")).First(ctx); err != nil {
 		t.Errorf("Failed to query saved association")
 	}
 
 	orders := []Order{{Num: "order1", Coupon: coupon}, {Num: "order2", Coupon: coupon}}
-	if err := DB.Create(&orders).Error; err != nil {
+	if err := gorm.G[Order](DB).CreateInBatches(ctx, &orders, len(orders)); err != nil {
 		t.Errorf("failed to create orders, got %v", err)
 	}
 
@@ -216,9 +200,9 @@ func TestFullSaveAssociations(t *testing.T) {
 		AppliesToProduct: []*CouponProduct{{Desc: "coupon-description"}},
 	}
 
-	DB.Session(&gorm.Session{FullSaveAssociations: true}).Create(&coupon2)
-	var result Coupon
-	if err := DB.Preload("AppliesToProduct").First(&result, "id = ?", coupon2.ID).Error; err != nil {
+	gorm.G[Coupon](DB.Session(&gorm.Session{FullSaveAssociations: true})).Create(ctx, &coupon2)
+	result, err := gorm.G[Coupon](DB).Preload(CouponCols.AppliesToProductRel.Preload()).Where(CouponCols.ID.Eq(coupon2.ID)).First(ctx)
+	if err != nil {
 		t.Errorf("Failed to create coupon w/o name, got error: %v", err)
 	}
 
@@ -228,38 +212,38 @@ func TestFullSaveAssociations(t *testing.T) {
 }
 
 func TestSaveBelongsCircularReference(t *testing.T) {
+	ctx := context.Background()
 	parent := Parent{}
-	DB.Create(&parent)
+	gorm.G[Parent](DB).Create(ctx, &parent)
 
 	child := Child{ParentID: &parent.ID, Parent: &parent}
-	DB.Create(&child)
+	gorm.G[Child](DB).Create(ctx, &child)
 
 	parent.FavChildID = child.ID
 	parent.FavChild = &child
-	DB.Save(&parent)
+	gorm.G[Parent](DB).Save(ctx, &parent)
 
-	var parent1 Parent
-	DB.First(&parent1, parent.ID)
+	parent1, _ := gorm.G[Parent](DB).Where(gorm.PK[Parent](parent.ID)).First(ctx)
 	AssertObjEqual(t, parent, parent1, "ID", "FavChildID")
 
 	// Save and Updates is the same
-	DB.Updates(&parent)
-	DB.First(&parent1, parent.ID)
+	gorm.G[Parent](DB).UpdateObj(ctx, &parent)
+	parent1, _ = gorm.G[Parent](DB).Where(gorm.PK[Parent](parent.ID)).First(ctx)
 	AssertObjEqual(t, parent, parent1, "ID", "FavChildID")
 }
 
 func TestSaveHasManyCircularReference(t *testing.T) {
+	ctx := context.Background()
 	parent := Parent{}
-	DB.Create(&parent)
+	gorm.G[Parent](DB).Create(ctx, &parent)
 
 	child := Child{ParentID: &parent.ID, Parent: &parent, Name: "HasManyCircularReference"}
 	child1 := Child{ParentID: &parent.ID, Parent: &parent, Name: "HasManyCircularReference1"}
 
 	parent.Children = []*Child{&child, &child1}
-	DB.Save(&parent)
+	gorm.G[Parent](DB).Save(ctx, &parent)
 
-	var children []*Child
-	DB.Where("parent_id = ?", parent.ID).Find(&children)
+	children, _ := gorm.G[Child](DB).Where(ChildCols.ParentID.Eq(&parent.ID)).Find(ctx)
 	if len(children) != len(parent.Children) ||
 		children[0].ID != parent.Children[0].ID ||
 		children[1].ID != parent.Children[1].ID {
@@ -270,24 +254,29 @@ func TestSaveHasManyCircularReference(t *testing.T) {
 
 func TestAssociationError(t *testing.T) {
 	user := *GetUser("TestAssociationError", Config{Pets: 2, Company: true, Account: true, Languages: 2})
-	DB.Create(&user)
+	ctx := context.Background()
+	gorm.G[User](DB).Create(ctx, &user)
 
-	var user1 User
-	DB.Preload("Company").Preload("Pets").Preload("Account").Preload("Languages").First(&user1)
+	user1, _ := gorm.G[User](DB).Preload(
+		UserCols.CompanyRel.Preload(),
+		UserCols.PetsRel.Preload(),
+		UserCols.AccountRel.Preload(),
+		UserCols.LanguagesRel.Preload(),
+	).First(ctx)
 
 	var emptyUser User
 	var err error
 	// belongs to
-	err = DB.Model(&emptyUser).Association("Company").Delete(&user1.Company)
+	err = UserCols.CompanyRel.Of(DB, &emptyUser).Delete(ctx, &user1.Company)
 	AssertEqual(t, err, gorm.ErrPrimaryKeyRequired)
 	// has many
-	err = DB.Model(&emptyUser).Association("Pets").Delete(&user1.Pets)
+	err = UserCols.PetsRel.Of(DB, &emptyUser).Delete(ctx, user1.Pets...)
 	AssertEqual(t, err, gorm.ErrPrimaryKeyRequired)
 	// has one
-	err = DB.Model(&emptyUser).Association("Account").Delete(&user1.Account)
+	err = UserCols.AccountRel.Of(DB, &emptyUser).Delete(ctx, &user1.Account)
 	AssertEqual(t, err, gorm.ErrPrimaryKeyRequired)
 	// many to many
-	err = DB.Model(&emptyUser).Association("Languages").Delete(&user1.Languages)
+	err = UserCols.LanguagesRel.Of(DB, &emptyUser).Delete(ctx, elemPtrs(user1.Languages)...)
 	AssertEqual(t, err, gorm.ErrPrimaryKeyRequired)
 }
 
@@ -331,7 +320,9 @@ func TestAssociationEmptyQueryClause(t *testing.T) {
 		OrganizationId uint
 		Empty          myType
 	}
-	if err := DB.SetupJoinTable(&Region{}, "Organizations", &RegionOrg{}); err != nil {
+	ctx := context.Background()
+	regionOrgs := gorm.RelMany(func(r *Region) *[]Organization { return &r.Organizations })
+	if err := gorm.SetupJoinTable[Region, Organization, RegionOrg](DB, regionOrgs); err != nil {
 		t.Fatalf("Failed to set up join table, got error: %s", err)
 	}
 	if err := DB.Migrator().DropTable(&Organization{}, &Region{}); err != nil {
@@ -341,12 +332,11 @@ func TestAssociationEmptyQueryClause(t *testing.T) {
 		t.Fatalf("Failed to migrate, got error: %v", err)
 	}
 	region := &Region{Name: "Region1"}
-	if err := DB.Create(region).Error; err != nil {
+	if err := gorm.G[Region](DB).Create(ctx, region); err != nil {
 		t.Fatalf("fail to create region %v", err)
 	}
-	var orgs []Organization
 
-	if err := DB.Model(&Region{}).Association("Organizations").Find(&orgs); err != nil {
+	if orgs, err := regionOrgs.Of(DB, &Region{}).Find(ctx); err != nil {
 		t.Fatalf("fail to find region organizations %v", err)
 	} else {
 		AssertEqual(t, len(orgs), 0)
@@ -381,13 +371,14 @@ func TestAssociationEmptyPrimaryKey(t *testing.T) {
 		},
 	}
 
-	err := DB.Session(&gorm.Session{FullSaveAssociations: true}).Create(&user).Error
+	ctx := context.Background()
+	err := gorm.G[AssociationEmptyUser](DB.Session(&gorm.Session{FullSaveAssociations: true})).Create(ctx, &user)
 	if err != nil {
 		t.Fatalf("Failed to create, got error: %v", err)
 	}
 
-	var result AssociationEmptyUser
-	err = DB.Preload("Pets").First(&result, &id).Error
+	pets := gorm.RelMany(func(u *AssociationEmptyUser) *[]AssociationEmptyPet { return &u.Pets })
+	result, err := gorm.G[AssociationEmptyUser](DB).Preload(pets.Preload()).Where(gorm.PK[AssociationEmptyUser](id)).First(ctx)
 	if err != nil {
 		t.Fatalf("Failed to find, got error: %v", err)
 	}
@@ -395,33 +386,38 @@ func TestAssociationEmptyPrimaryKey(t *testing.T) {
 	AssertEqual(t, result, user)
 }
 
-// Ensure Association.Append/Replace supports map for many2many
+// Ensure appending many2many records built from column values (Relation.Create, which appends a map) works
 func TestAssociationMany2ManyAppendMap(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("assoc_m2m_append_map", Config{})
-	if err := DB.Create(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Create(ctx, &user); err != nil {
 		t.Fatalf("create user: %v", err)
+	}
+	appendLanguage := func(code, name string) error {
+		_, err := gorm.G[User](DB).Where(gorm.PK[User](user.ID)).
+			Set(UserCols.LanguagesRel.Create(LanguageCols.Code.Set(code), LanguageCols.Name.Set(name))).
+			Update(ctx)
+		return err
 	}
 
 	// Append single map
-	if err := DB.Model(&user).Association("Languages").Append(map[string]interface{}{
-		"code": "am2m_map_1", "name": "AppendMap1",
-	}); err != nil {
+	if err := appendLanguage("am2m_map_1", "AppendMap1"); err != nil {
 		t.Fatalf("append map: %v", err)
 	}
-	AssertAssociationCount(t, user, "Languages", 1, "after append 1 map")
+	AssertAssociationCount(t, user, UserCols.LanguagesRel, 1, "after append 1 map")
 
 	// Append more maps individually
-	if err := DB.Model(&user).Association("Languages").Append(map[string]interface{}{"code": "am2m_map_2", "name": "AppendMap2"}); err != nil {
+	if err := appendLanguage("am2m_map_2", "AppendMap2"); err != nil {
 		t.Fatalf("append map 2: %v", err)
 	}
-	if err := DB.Model(&user).Association("Languages").Append(map[string]interface{}{"code": "am2m_map_3", "name": "AppendMap3"}); err != nil {
+	if err := appendLanguage("am2m_map_3", "AppendMap3"); err != nil {
 		t.Fatalf("append map 3: %v", err)
 	}
-	AssertAssociationCount(t, user, "Languages", 3, "after append 3 maps total")
+	AssertAssociationCount(t, user, UserCols.LanguagesRel, 3, "after append 3 maps total")
 
 	// Verify codes exist
-	var langs []Language
-	if err := DB.Model(&user).Association("Languages").Find(&langs); err != nil {
+	langs, err := UserCols.LanguagesRel.Of(DB, &user).Find(ctx)
+	if err != nil {
 		t.Fatalf("find languages: %v", err)
 	}
 	codeSet := map[string]bool{}
@@ -436,27 +432,30 @@ func TestAssociationMany2ManyAppendMap(t *testing.T) {
 }
 
 func TestAssociationMany2ManyReplaceMap(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("assoc_m2m_replace_map", Config{})
-	if err := DB.Create(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Create(ctx, &user); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 
 	// Prime with one language
-	if err := DB.Model(&user).Association("Languages").Append(&Language{Code: "prime", Name: "Prime"}); err != nil {
+	if err := UserCols.LanguagesRel.Of(DB, &user).Append(ctx, &Language{Code: "prime", Name: "Prime"}); err != nil {
 		t.Fatalf("prime append: %v", err)
 	}
-	AssertAssociationCount(t, user, "Languages", 1, "before replace")
+	AssertAssociationCount(t, user, UserCols.LanguagesRel, 1, "before replace")
 
 	// Replace with a new map value
-	if err := DB.Model(&user).Association("Languages").Replace(map[string]interface{}{
-		"code": "rm2m_map_1", "name": "ReplaceMap1",
-	}); err != nil {
+	if _, err := gorm.G[User](DB).Where(gorm.PK[User](user.ID)).
+		Set(
+			UserCols.LanguagesRel.Unlink(),
+			UserCols.LanguagesRel.Create(LanguageCols.Code.Set("rm2m_map_1"), LanguageCols.Name.Set("ReplaceMap1")),
+		).Update(ctx); err != nil {
 		t.Fatalf("replace map: %v", err)
 	}
-	AssertAssociationCount(t, user, "Languages", 1, "after replace with 1 map")
+	AssertAssociationCount(t, user, UserCols.LanguagesRel, 1, "after replace with 1 map")
 
-	var langs []Language
-	if err := DB.Model(&user).Association("Languages").Find(&langs); err != nil {
+	langs, err := UserCols.LanguagesRel.Of(DB, &user).Find(ctx)
+	if err != nil {
 		t.Fatalf("find languages after replace: %v", err)
 	}
 	if len(langs) != 1 || langs[0].Code != "rm2m_map_1" {

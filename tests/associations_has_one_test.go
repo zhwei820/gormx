@@ -1,33 +1,42 @@
 package tests_test
 
 import (
+	"context"
 	"testing"
 
+	"gorm.io/gorm"
 	. "gorm.io/gorm/utils/tests"
 )
 
 func TestHasOneAssociation(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("hasone", Config{Account: true})
 
-	if err := DB.Create(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Create(ctx, &user); err != nil {
 		t.Fatalf("errors happened when create: %v", err)
 	}
 
 	CheckUser(t, user, user)
 
 	// Find
-	var user2 User
-	DB.Find(&user2, "id = ?", user.ID)
-	DB.Model(&user2).Association("Account").Find(&user2.Account)
+	user2, err := gorm.G[User](DB).Where(UserCols.ID.Eq(user.ID)).First(ctx)
+	if err != nil {
+		t.Fatalf("errors happened when query: %v", err)
+	}
+	if accounts, err := UserCols.AccountRel.Of(DB, &user2).Find(ctx); err != nil {
+		t.Fatalf("errors happened when find account: %v", err)
+	} else if len(accounts) > 0 {
+		user2.Account = accounts[0]
+	}
 	CheckUser(t, user2, user)
 
 	// Count
-	AssertAssociationCount(t, user, "Account", 1, "")
+	AssertAssociationCount(t, user, UserCols.AccountRel, 1, "")
 
 	// Append
 	account := Account{Number: "account-has-one-append"}
 
-	if err := DB.Model(&user2).Association("Account").Append(&account); err != nil {
+	if err := UserCols.AccountRel.Of(DB, &user2).Append(ctx, &account); err != nil {
 		t.Fatalf("Error happened when append account, got %v", err)
 	}
 
@@ -38,12 +47,12 @@ func TestHasOneAssociation(t *testing.T) {
 	user.Account = account
 	CheckUser(t, user2, user)
 
-	AssertAssociationCount(t, user, "Account", 1, "AfterAppend")
+	AssertAssociationCount(t, user, UserCols.AccountRel, 1, "AfterAppend")
 
 	// Replace
 	account2 := Account{Number: "account-has-one-replace"}
 
-	if err := DB.Model(&user2).Association("Account").Replace(&account2); err != nil {
+	if err := UserCols.AccountRel.Of(DB, &user2).Replace(ctx, &account2); err != nil {
 		t.Fatalf("Error happened when append Account, got %v", err)
 	}
 
@@ -54,112 +63,138 @@ func TestHasOneAssociation(t *testing.T) {
 	user.Account = account2
 	CheckUser(t, user2, user)
 
-	AssertAssociationCount(t, user2, "Account", 1, "AfterReplace")
+	AssertAssociationCount(t, user2, UserCols.AccountRel, 1, "AfterReplace")
 
 	// Delete
-	if err := DB.Model(&user2).Association("Account").Delete(&Account{}); err != nil {
+	if err := UserCols.AccountRel.Of(DB, &user2).Delete(ctx, &Account{}); err != nil {
 		t.Fatalf("Error happened when delete account, got %v", err)
 	}
-	AssertAssociationCount(t, user2, "Account", 1, "after delete non-existing data")
+	AssertAssociationCount(t, user2, UserCols.AccountRel, 1, "after delete non-existing data")
 
-	if err := DB.Model(&user2).Association("Account").Delete(&account2); err != nil {
+	if err := UserCols.AccountRel.Of(DB, &user2).Delete(ctx, &account2); err != nil {
 		t.Fatalf("Error happened when delete Account, got %v", err)
 	}
-	AssertAssociationCount(t, user2, "Account", 0, "after delete")
+	AssertAssociationCount(t, user2, UserCols.AccountRel, 0, "after delete")
 
 	// Prepare Data for Clear
 	account = Account{Number: "account-has-one-append"}
-	if err := DB.Model(&user2).Association("Account").Append(&account); err != nil {
+	if err := UserCols.AccountRel.Of(DB, &user2).Append(ctx, &account); err != nil {
 		t.Fatalf("Error happened when append Account, got %v", err)
 	}
 
-	AssertAssociationCount(t, user2, "Account", 1, "after prepare data")
+	AssertAssociationCount(t, user2, UserCols.AccountRel, 1, "after prepare data")
 
 	// Clear
-	if err := DB.Model(&user2).Association("Account").Clear(); err != nil {
+	if err := UserCols.AccountRel.Of(DB, &user2).Clear(ctx); err != nil {
 		t.Errorf("Error happened when clear Account, got %v", err)
 	}
 
-	AssertAssociationCount(t, user2, "Account", 0, "after clear")
+	AssertAssociationCount(t, user2, UserCols.AccountRel, 0, "after clear")
 }
 
 func TestHasOneAssociationWithSelect(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("hasone", Config{Account: true})
 
-	DB.Omit("Account.Number").Create(&user)
+	if err := gorm.G[User](DB).OmitRaw("Account.Number").Create(ctx, &user); err != nil {
+		t.Fatalf("errors happened when create: %v", err)
+	}
 
-	AssertAssociationCount(t, user, "Account", 1, "")
+	AssertAssociationCount(t, user, UserCols.AccountRel, 1, "")
 
+	accounts, err := UserCols.AccountRel.Of(DB, &user).Find(ctx)
+	if err != nil {
+		t.Fatalf("errors happened when find account: %v", err)
+	}
 	var account Account
-	DB.Model(&user).Association("Account").Find(&account)
+	if len(accounts) > 0 {
+		account = accounts[0]
+	}
 	if account.Number != "" {
 		t.Errorf("account's number should not be saved")
 	}
 }
 
 func TestHasOneAssociationForSlice(t *testing.T) {
+	ctx := context.Background()
 	users := []User{
 		*GetUser("slice-hasone-1", Config{Account: true}),
 		*GetUser("slice-hasone-2", Config{Account: false}),
 		*GetUser("slice-hasone-3", Config{Account: true}),
 	}
 
-	DB.Create(&users)
+	if err := gorm.G[User](DB).CreateInBatches(ctx, &users, len(users)); err != nil {
+		t.Fatalf("errors happened when create: %v", err)
+	}
 
 	// Count
-	AssertAssociationCount(t, users, "Account", 2, "")
+	AssertAssociationCount(t, users, UserCols.AccountRel, 2, "")
 
 	// Find
-	var accounts []Account
-	if DB.Model(&users).Association("Account").Find(&accounts); len(accounts) != 2 {
+	accounts, err := UserCols.AccountRel.OfAll(DB, &users).Find(ctx)
+	if err != nil {
+		t.Fatalf("errors happened when find: %v", err)
+	}
+	if len(accounts) != 2 {
 		t.Errorf("accounts count should be %v, but got %v", 3, len(accounts))
 	}
 
 	// Append
-	DB.Model(&users).Association("Account").Append(
+	if err := UserCols.AccountRel.OfAll(DB, &users).Append(ctx,
 		&Account{Number: "account-slice-append-1"},
 		&Account{Number: "account-slice-append-2"},
 		&Account{Number: "account-slice-append-3"},
-	)
+	); err != nil {
+		t.Fatalf("errors happened when append: %v", err)
+	}
 
-	AssertAssociationCount(t, users, "Account", 3, "After Append")
+	AssertAssociationCount(t, users, UserCols.AccountRel, 3, "After Append")
 
 	// Replace -> same as append
 
 	// Delete
-	if err := DB.Model(&users).Association("Account").Delete(&users[0].Account); err != nil {
+	if err := UserCols.AccountRel.OfAll(DB, &users).Delete(ctx, &users[0].Account); err != nil {
 		t.Errorf("no error should happened when deleting account, but got %v", err)
 	}
 
-	AssertAssociationCount(t, users, "Account", 2, "after delete")
+	AssertAssociationCount(t, users, UserCols.AccountRel, 2, "after delete")
 
 	// Clear
-	DB.Model(&users).Association("Account").Clear()
-	AssertAssociationCount(t, users, "Account", 0, "After Clear")
+	if err := UserCols.AccountRel.OfAll(DB, &users).Clear(ctx); err != nil {
+		t.Fatalf("errors happened when clear: %v", err)
+	}
+	AssertAssociationCount(t, users, UserCols.AccountRel, 0, "After Clear")
 }
 
 func TestPolymorphicHasOneAssociation(t *testing.T) {
+	ctx := context.Background()
 	pet := Pet{Name: "hasone", Toy: Toy{Name: "toy-has-one"}}
 
-	if err := DB.Create(&pet).Error; err != nil {
+	if err := gorm.G[Pet](DB).Create(ctx, &pet); err != nil {
 		t.Fatalf("errors happened when create: %v", err)
 	}
 
 	CheckPet(t, pet, pet)
 
 	// Find
-	var pet2 Pet
-	DB.Find(&pet2, "id = ?", pet.ID)
-	DB.Model(&pet2).Association("Toy").Find(&pet2.Toy)
+	pet2, err := gorm.G[Pet](DB).Where(PetCols.ID.Eq(pet.ID)).First(ctx)
+	if err != nil {
+		t.Fatalf("errors happened when query: %v", err)
+	}
+	if toys, err := PetCols.ToyRel.Of(DB, &pet2).Find(ctx); err != nil {
+		t.Fatalf("errors happened when find toy: %v", err)
+	} else if len(toys) > 0 {
+		pet2.Toy = toys[0]
+	}
 	CheckPet(t, pet2, pet)
 
 	// Count
-	AssertAssociationCount(t, pet, "Toy", 1, "")
+	AssertAssociationCount(t, pet, PetCols.ToyRel, 1, "")
 
 	// Append
 	toy := Toy{Name: "toy-has-one-append"}
 
-	if err := DB.Model(&pet2).Association("Toy").Append(&toy); err != nil {
+	if err := PetCols.ToyRel.Of(DB, &pet2).Append(ctx, &toy); err != nil {
 		t.Fatalf("Error happened when append toy, got %v", err)
 	}
 
@@ -170,12 +205,12 @@ func TestPolymorphicHasOneAssociation(t *testing.T) {
 	pet.Toy = toy
 	CheckPet(t, pet2, pet)
 
-	AssertAssociationCount(t, pet, "Toy", 1, "AfterAppend")
+	AssertAssociationCount(t, pet, PetCols.ToyRel, 1, "AfterAppend")
 
 	// Replace
 	toy2 := Toy{Name: "toy-has-one-replace"}
 
-	if err := DB.Model(&pet2).Association("Toy").Replace(&toy2); err != nil {
+	if err := PetCols.ToyRel.Of(DB, &pet2).Replace(ctx, &toy2); err != nil {
 		t.Fatalf("Error happened when append Toy, got %v", err)
 	}
 
@@ -186,84 +221,96 @@ func TestPolymorphicHasOneAssociation(t *testing.T) {
 	pet.Toy = toy2
 	CheckPet(t, pet2, pet)
 
-	AssertAssociationCount(t, pet2, "Toy", 1, "AfterReplace")
+	AssertAssociationCount(t, pet2, PetCols.ToyRel, 1, "AfterReplace")
 
 	// Delete
-	if err := DB.Model(&pet2).Association("Toy").Delete(&Toy{}); err != nil {
+	if err := PetCols.ToyRel.Of(DB, &pet2).Delete(ctx, &Toy{}); err != nil {
 		t.Fatalf("Error happened when delete toy, got %v", err)
 	}
-	AssertAssociationCount(t, pet2, "Toy", 1, "after delete non-existing data")
+	AssertAssociationCount(t, pet2, PetCols.ToyRel, 1, "after delete non-existing data")
 
-	if err := DB.Model(&pet2).Association("Toy").Delete(&toy2); err != nil {
+	if err := PetCols.ToyRel.Of(DB, &pet2).Delete(ctx, &toy2); err != nil {
 		t.Fatalf("Error happened when delete Toy, got %v", err)
 	}
-	AssertAssociationCount(t, pet2, "Toy", 0, "after delete")
+	AssertAssociationCount(t, pet2, PetCols.ToyRel, 0, "after delete")
 
 	// Prepare Data for Clear
 	toy = Toy{Name: "toy-has-one-append"}
-	if err := DB.Model(&pet2).Association("Toy").Append(&toy); err != nil {
+	if err := PetCols.ToyRel.Of(DB, &pet2).Append(ctx, &toy); err != nil {
 		t.Fatalf("Error happened when append Toy, got %v", err)
 	}
 
-	AssertAssociationCount(t, pet2, "Toy", 1, "after prepare data")
+	AssertAssociationCount(t, pet2, PetCols.ToyRel, 1, "after prepare data")
 
 	// Clear
-	if err := DB.Model(&pet2).Association("Toy").Clear(); err != nil {
+	if err := PetCols.ToyRel.Of(DB, &pet2).Clear(ctx); err != nil {
 		t.Errorf("Error happened when clear Toy, got %v", err)
 	}
 
-	AssertAssociationCount(t, pet2, "Toy", 0, "after clear")
+	AssertAssociationCount(t, pet2, PetCols.ToyRel, 0, "after clear")
 }
 
 func TestPolymorphicHasOneAssociationForSlice(t *testing.T) {
+	ctx := context.Background()
 	pets := []Pet{
 		{Name: "hasone-1", Toy: Toy{Name: "toy-has-one"}},
 		{Name: "hasone-2", Toy: Toy{}},
 		{Name: "hasone-3", Toy: Toy{Name: "toy-has-one"}},
 	}
 
-	DB.Create(&pets)
+	if err := gorm.G[Pet](DB).CreateInBatches(ctx, &pets, len(pets)); err != nil {
+		t.Fatalf("errors happened when create: %v", err)
+	}
 
 	// Count
-	AssertAssociationCount(t, pets, "Toy", 2, "")
+	AssertAssociationCount(t, pets, PetCols.ToyRel, 2, "")
 
 	// Find
-	var toys []Toy
-	if DB.Model(&pets).Association("Toy").Find(&toys); len(toys) != 2 {
+	toys, err := PetCols.ToyRel.OfAll(DB, &pets).Find(ctx)
+	if err != nil {
+		t.Fatalf("errors happened when find: %v", err)
+	}
+	if len(toys) != 2 {
 		t.Errorf("toys count should be %v, but got %v", 3, len(toys))
 	}
 
 	// Append
-	DB.Model(&pets).Association("Toy").Append(
+	if err := PetCols.ToyRel.OfAll(DB, &pets).Append(ctx,
 		&Toy{Name: "toy-slice-append-1"},
 		&Toy{Name: "toy-slice-append-2"},
 		&Toy{Name: "toy-slice-append-3"},
-	)
+	); err != nil {
+		t.Fatalf("errors happened when append: %v", err)
+	}
 
-	AssertAssociationCount(t, pets, "Toy", 3, "After Append")
+	AssertAssociationCount(t, pets, PetCols.ToyRel, 3, "After Append")
 
 	// Replace -> same as append
 
 	// Delete
-	if err := DB.Model(&pets).Association("Toy").Delete(&pets[0].Toy); err != nil {
+	if err := PetCols.ToyRel.OfAll(DB, &pets).Delete(ctx, &pets[0].Toy); err != nil {
 		t.Errorf("no error should happened when deleting toy, but got %v", err)
 	}
 
-	AssertAssociationCount(t, pets, "Toy", 2, "after delete")
+	AssertAssociationCount(t, pets, PetCols.ToyRel, 2, "after delete")
 
 	// Clear
-	DB.Model(&pets).Association("Toy").Clear()
-	AssertAssociationCount(t, pets, "Toy", 0, "After Clear")
+	if err := PetCols.ToyRel.OfAll(DB, &pets).Clear(ctx); err != nil {
+		t.Fatalf("errors happened when clear: %v", err)
+	}
+	AssertAssociationCount(t, pets, PetCols.ToyRel, 0, "After Clear")
 }
 
 func TestHasOneAssociationReplaceWithNonValidValue(t *testing.T) {
+	ctx := context.Background()
 	user := User{Name: "jinzhu", Account: Account{Number: "1"}}
 
-	if err := DB.Create(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Create(ctx, &user); err != nil {
 		t.Fatalf("errors happened when create: %v", err)
 	}
 
-	if err := DB.Model(&user).Association("Languages").Replace(Account{Number: "2"}); err == nil {
+	// RelNamed bypasses the type check to pass a value of the wrong type to the association.
+	if err := gorm.RelNamed[User, Account]("Languages").Of(DB, &user).Replace(ctx, &Account{Number: "2"}); err == nil {
 		t.Error("expected association error to be not nil")
 	}
 }

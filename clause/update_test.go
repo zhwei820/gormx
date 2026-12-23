@@ -11,7 +11,7 @@ func TestUpdate(t *testing.T) {
 	results := []struct {
 		Clauses []clause.Interface
 		Result  string
-		Vars    []interface{}
+		Vars    []any
 	}{
 		{
 			[]clause.Interface{clause.Update{}},

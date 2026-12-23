@@ -1,6 +1,7 @@
 package tests_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -22,22 +23,22 @@ func TestCustomizeColumn(t *testing.T) {
 	now := time.Now()
 	cc := CustomizeColumn{ID: 666, Name: expected, Date: &now}
 
-	if count := DB.Create(&cc).RowsAffected; count != 1 {
+	ctx := context.Background()
+	res := gorm.WithResult()
+	if gorm.G[CustomizeColumn](DB, res).Create(ctx, &cc); res.RowsAffected != 1 {
 		t.Error("There should be one record be affected when create record")
 	}
 
-	var cc1 CustomizeColumn
-	DB.First(&cc1, "mapped_name = ?", "foo")
+	cc1, _ := gorm.G[CustomizeColumn](DB).WhereRaw("mapped_name = ?", "foo").First(ctx)
 
 	if cc1.Name != expected {
 		t.Errorf("Failed to query CustomizeColumn")
 	}
 
 	cc.Name = "bar"
-	DB.Save(&cc)
+	gorm.G[CustomizeColumn](DB).Save(ctx, &cc)
 
-	var cc2 CustomizeColumn
-	DB.First(&cc2, "mapped_id = ?", 666)
+	cc2, _ := gorm.G[CustomizeColumn](DB).WhereRaw("mapped_id = ?", 666).First(ctx)
 	if cc2.Name != "bar" {
 		t.Errorf("Failed to query CustomizeColumn")
 	}
@@ -104,11 +105,20 @@ func TestCustomizeField(t *testing.T) {
 		}
 	}
 
-	create := generateStruct("create")
-	DB.Create(&create)
+	ctx := context.Background()
+	q := gorm.G[CustomizeFieldStruct](DB)
+	findByName := func(name string) CustomizeFieldStruct {
+		rows, _ := q.WhereRaw("name = ?", name).Find(ctx)
+		if len(rows) == 0 {
+			return CustomizeFieldStruct{}
+		}
+		return rows[0]
+	}
 
-	var result CustomizeFieldStruct
-	DB.Find(&result, "name = ?", "create")
+	create := generateStruct("create")
+	q.Create(ctx, create)
+
+	result := findByName("create")
 
 	AssertObjEqual(t, result, create, "Name", "FieldAllowCreate", "FieldAllowSave", "FieldAllowSave2")
 
@@ -131,36 +141,35 @@ func TestCustomizeField(t *testing.T) {
 	result.FieldAllowUpdate = "field_allow_update_updated"
 	result.FieldReadonly = "field_readonly_updated"
 	result.FieldIgnore = "field_ignore_updated"
-	DB.Save(&result)
+	q.Save(ctx, &result)
 
-	var result2 CustomizeFieldStruct
-	DB.Find(&result2, "name = ?", "create")
+	result2 := findByName("create")
 
 	if result2.FieldAllowUpdate != result.FieldAllowUpdate || result2.FieldReadonly != "" || result2.FieldIgnore != "" {
 		t.Fatalf("invalid updated result: %#v", result2)
 	}
 
-	if err := DB.Where(CustomizeFieldStruct{Name: create.Name, FieldReadonly: create.FieldReadonly, FieldIgnore: create.FieldIgnore}).First(&CustomizeFieldStruct{}).Error; err == nil {
+	if _, err := q.Where(gorm.Match(CustomizeFieldStruct{Name: create.Name, FieldReadonly: create.FieldReadonly, FieldIgnore: create.FieldIgnore})).First(ctx); err == nil {
 		t.Fatalf("Should failed to find result")
 	}
 
-	if err := DB.Table("customize_field_structs").Where("1 = 1").UpdateColumn("field_readonly", "readonly").Error; err != nil {
+	// typed updates skip read-only columns, so write it without the model
+	if err := DB.Exec("UPDATE customize_field_structs SET field_readonly = ? WHERE 1 = 1", "readonly").Error; err != nil {
 		t.Fatalf("failed to update field_readonly column")
 	}
 
-	if err := DB.Where(CustomizeFieldStruct{Name: create.Name, FieldReadonly: "readonly", FieldIgnore: create.FieldIgnore}).First(&CustomizeFieldStruct{}).Error; err != nil {
+	if _, err := q.Where(gorm.Match(CustomizeFieldStruct{Name: create.Name, FieldReadonly: "readonly", FieldIgnore: create.FieldIgnore})).First(ctx); err != nil {
 		t.Fatalf("Should find result")
 	}
 
-	var result3 CustomizeFieldStruct
-	DB.Find(&result3, "name = ?", "create")
+	result3 := findByName("create")
 
 	if result3.FieldReadonly != "readonly" {
 		t.Fatalf("invalid updated result: %#v", result3)
 	}
 
-	var result4 CustomizeFieldStruct
-	if err := DB.First(&result4, "field_allow_save3 = ?", create.FieldAllowSave3).Error; err != nil {
+	result4, err := q.WhereRaw("field_allow_save3 = ?", create.FieldAllowSave3).First(ctx)
+	if err != nil {
 		t.Fatalf("failed to query with inserted field, got error %v", err)
 	}
 
@@ -173,10 +182,9 @@ func TestCustomizeField(t *testing.T) {
 	createWithDefaultTime.AutoUnixMilliUpdateTime = 100
 	createWithDefaultTime.AutoUnixNanoCreateTime = 100
 	createWithDefaultTime.AutoUnixNanoUpdateTime = 100
-	DB.Create(&createWithDefaultTime)
+	q.Create(ctx, createWithDefaultTime)
 
-	var createWithDefaultTimeResult CustomizeFieldStruct
-	DB.Find(&createWithDefaultTimeResult, "name = ?", createWithDefaultTime.Name)
+	createWithDefaultTimeResult := findByName(createWithDefaultTime.Name)
 
 	if int(createWithDefaultTimeResult.AutoUnixCreateTime) != int(createWithDefaultTimeResult.AutoUnixUpdateTime) || createWithDefaultTimeResult.AutoUnixCreateTime != 100 {
 		t.Fatalf("invalid create/update unix time: %#v", createWithDefaultTimeResult)

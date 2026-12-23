@@ -9,7 +9,7 @@ import (
 )
 
 // ConvertMapToValuesForCreate convert map to values
-func ConvertMapToValuesForCreate(stmt *gorm.Statement, mapValue map[string]interface{}) (values clause.Values) {
+func ConvertMapToValuesForCreate(stmt *gorm.Statement, mapValue map[string]any) (values clause.Values) {
 	values.Columns = make([]clause.Column, 0, len(mapValue))
 	selectColumns, restricted := stmt.SelectAndOmitColumns(true, false)
 
@@ -30,7 +30,7 @@ func ConvertMapToValuesForCreate(stmt *gorm.Statement, mapValue map[string]inter
 		if v, ok := selectColumns[k]; (ok && v) || (!ok && !restricted) {
 			values.Columns = append(values.Columns, clause.Column{Name: k})
 			if len(values.Values) == 0 {
-				values.Values = [][]interface{}{{}}
+				values.Values = [][]any{{}}
 			}
 
 			values.Values[0] = append(values.Values[0], value)
@@ -40,7 +40,7 @@ func ConvertMapToValuesForCreate(stmt *gorm.Statement, mapValue map[string]inter
 }
 
 // ConvertSliceOfMapToValuesForCreate convert slice of map to values
-func ConvertSliceOfMapToValuesForCreate(stmt *gorm.Statement, mapValues []map[string]interface{}) (values clause.Values) {
+func ConvertSliceOfMapToValuesForCreate(stmt *gorm.Statement, mapValues []map[string]any) (values clause.Values) {
 	columns := make([]string, 0, len(mapValues))
 
 	// when the length of mapValues is zero,return directly here
@@ -51,7 +51,7 @@ func ConvertSliceOfMapToValuesForCreate(stmt *gorm.Statement, mapValues []map[st
 	}
 
 	var (
-		result                    = make(map[string][]interface{}, len(mapValues))
+		result                    = make(map[string][]any, len(mapValues))
 		selectColumns, restricted = stmt.SelectAndOmitColumns(true, false)
 	)
 
@@ -65,7 +65,7 @@ func ConvertSliceOfMapToValuesForCreate(stmt *gorm.Statement, mapValues []map[st
 
 			if _, ok := result[k]; !ok {
 				if v, ok := selectColumns[k]; (ok && v) || (!ok && !restricted) {
-					result[k] = make([]interface{}, len(mapValues))
+					result[k] = make([]any, len(mapValues))
 					columns = append(columns, k)
 				} else {
 					continue
@@ -77,14 +77,14 @@ func ConvertSliceOfMapToValuesForCreate(stmt *gorm.Statement, mapValues []map[st
 	}
 
 	sort.Strings(columns)
-	values.Values = make([][]interface{}, len(mapValues))
+	values.Values = make([][]any, len(mapValues))
 	values.Columns = make([]clause.Column, len(columns))
 	for idx, column := range columns {
 		values.Columns[idx] = clause.Column{Name: column}
 
 		for i, v := range result[column] {
 			if len(values.Values[i]) == 0 {
-				values.Values[i] = make([]interface{}, len(columns))
+				values.Values[i] = make([]any, len(columns))
 			}
 
 			values.Values[i][idx] = v

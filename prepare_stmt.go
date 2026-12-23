@@ -13,7 +13,7 @@ import (
 )
 
 type PreparedStmtDB struct {
-	Stmts stmt_store.Store
+	Stmts *stmt_store.Store
 	Mux   *sync.RWMutex
 	ConnPool
 }
@@ -82,7 +82,7 @@ func (db *PreparedStmtDB) prepare(ctx context.Context, conn ConnPool, isTransact
 		}
 	}
 
-	return db.Stmts.New(ctx, query, isTransaction, conn, db.Mux)
+	return db.Stmts.New(ctx, query, isTransaction, conn.PrepareContext, db.Mux)
 }
 
 func (db *PreparedStmtDB) BeginTx(ctx context.Context, opt *sql.TxOptions) (ConnPool, error) {
@@ -106,7 +106,7 @@ func (db *PreparedStmtDB) BeginTx(ctx context.Context, opt *sql.TxOptions) (Conn
 	return nil, ErrInvalidTransaction
 }
 
-func (db *PreparedStmtDB) ExecContext(ctx context.Context, query string, args ...interface{}) (result sql.Result, err error) {
+func (db *PreparedStmtDB) ExecContext(ctx context.Context, query string, args ...any) (result sql.Result, err error) {
 	stmt, err := db.prepare(ctx, db.ConnPool, false, query)
 	if err == nil {
 		result, err = stmt.ExecContext(ctx, args...)
@@ -117,7 +117,7 @@ func (db *PreparedStmtDB) ExecContext(ctx context.Context, query string, args ..
 	return result, err
 }
 
-func (db *PreparedStmtDB) QueryContext(ctx context.Context, query string, args ...interface{}) (rows *sql.Rows, err error) {
+func (db *PreparedStmtDB) QueryContext(ctx context.Context, query string, args ...any) (rows *sql.Rows, err error) {
 	stmt, err := db.prepare(ctx, db.ConnPool, false, query)
 	if err == nil {
 		rows, err = stmt.QueryContext(ctx, args...)
@@ -128,7 +128,7 @@ func (db *PreparedStmtDB) QueryContext(ctx context.Context, query string, args .
 	return rows, err
 }
 
-func (db *PreparedStmtDB) QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row {
+func (db *PreparedStmtDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	stmt, err := db.prepare(ctx, db.ConnPool, false, query)
 	if err == nil {
 		return stmt.QueryRowContext(ctx, args...)
@@ -167,7 +167,7 @@ func (tx *PreparedStmtTX) Rollback() error {
 	return ErrInvalidTransaction
 }
 
-func (tx *PreparedStmtTX) ExecContext(ctx context.Context, query string, args ...interface{}) (result sql.Result, err error) {
+func (tx *PreparedStmtTX) ExecContext(ctx context.Context, query string, args ...any) (result sql.Result, err error) {
 	stmt, err := tx.PreparedStmtDB.prepare(ctx, tx.Tx, true, query)
 	if err == nil {
 		result, err = tx.Tx.StmtContext(ctx, stmt.Stmt).ExecContext(ctx, args...)
@@ -178,7 +178,7 @@ func (tx *PreparedStmtTX) ExecContext(ctx context.Context, query string, args ..
 	return result, err
 }
 
-func (tx *PreparedStmtTX) QueryContext(ctx context.Context, query string, args ...interface{}) (rows *sql.Rows, err error) {
+func (tx *PreparedStmtTX) QueryContext(ctx context.Context, query string, args ...any) (rows *sql.Rows, err error) {
 	stmt, err := tx.PreparedStmtDB.prepare(ctx, tx.Tx, true, query)
 	if err == nil {
 		rows, err = tx.Tx.StmtContext(ctx, stmt.Stmt).QueryContext(ctx, args...)
@@ -189,7 +189,7 @@ func (tx *PreparedStmtTX) QueryContext(ctx context.Context, query string, args .
 	return rows, err
 }
 
-func (tx *PreparedStmtTX) QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row {
+func (tx *PreparedStmtTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	stmt, err := tx.PreparedStmtDB.prepare(ctx, tx.Tx, true, query)
 	if err == nil {
 		return tx.Tx.StmtContext(ctx, stmt.Stmt).QueryRowContext(ctx, args...)

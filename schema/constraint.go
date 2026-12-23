@@ -18,8 +18,8 @@ type CheckConstraint struct {
 
 func (chk *CheckConstraint) GetName() string { return chk.Name }
 
-func (chk *CheckConstraint) Build() (sql string, vars []interface{}) {
-	return "CONSTRAINT ? CHECK (?)", []interface{}{clause.Column{Name: chk.Name}, clause.Expr{SQL: chk.Constraint}}
+func (chk *CheckConstraint) Build() (sql string, vars []any) {
+	return "CONSTRAINT ? CHECK (?)", []any{clause.Column{Name: chk.Name}, clause.Expr{SQL: chk.Constraint}}
 }
 
 // ParseCheckConstraints parse schema check constraints
@@ -49,8 +49,8 @@ type UniqueConstraint struct {
 
 func (uni *UniqueConstraint) GetName() string { return uni.Name }
 
-func (uni *UniqueConstraint) Build() (sql string, vars []interface{}) {
-	return "CONSTRAINT ? UNIQUE (?)", []interface{}{clause.Column{Name: uni.Name}, clause.Column{Name: uni.Field.DBName}}
+func (uni *UniqueConstraint) Build() (sql string, vars []any) {
+	return "CONSTRAINT ? UNIQUE (?)", []any{clause.Column{Name: uni.Name}, clause.Column{Name: uni.Field.DBName}}
 }
 
 // ParseUniqueConstraints parse schema unique constraints

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 
 func TestFieldValuerAndSetter(t *testing.T) {
 	var (
-		userSchema, _ = schema.Parse(&tests.User{}, &sync.Map{}, schema.NamingStrategy{})
+		userSchema, _ = schema.Parse(&tests.User{}, &schema.Cache{}, schema.NamingStrategy{})
 		user          = tests.User{
 			Model: gorm.Model{
 				ID:        10,
@@ -32,7 +31,7 @@ func TestFieldValuerAndSetter(t *testing.T) {
 	)
 
 	// test valuer
-	values := map[string]interface{}{
+	values := map[string]any{
 		"name":       user.Name,
 		"id":         user.ID,
 		"created_at": user.CreatedAt,
@@ -46,7 +45,7 @@ func TestFieldValuerAndSetter(t *testing.T) {
 
 	var f *bool
 	// test setter
-	newValues := map[string]interface{}{
+	newValues := map[string]any{
 		"name":       "valuer_and_setter_2",
 		"id":         2,
 		"created_at": time.Now(),
@@ -69,7 +68,7 @@ func TestFieldValuerAndSetter(t *testing.T) {
 	// test valuer and other type
 	age := myint(10)
 	var nilTime *time.Time
-	newValues2 := map[string]interface{}{
+	newValues2 := map[string]any{
 		"name":       sql.NullString{String: "valuer_and_setter_3", Valid: true},
 		"id":         &sql.NullInt64{Int64: 3, Valid: true},
 		"created_at": tests.Now(),
@@ -91,7 +90,7 @@ func TestFieldValuerAndSetter(t *testing.T) {
 
 func TestPointerFieldValuerAndSetter(t *testing.T) {
 	var (
-		userSchema, _      = schema.Parse(&User{}, &sync.Map{}, schema.NamingStrategy{})
+		userSchema, _      = schema.Parse(&User{}, &schema.Cache{}, schema.NamingStrategy{})
 		name               = "pointer_field_valuer_and_setter"
 		age           uint = 18
 		active             = true
@@ -110,7 +109,7 @@ func TestPointerFieldValuerAndSetter(t *testing.T) {
 	)
 
 	// test valuer
-	values := map[string]interface{}{
+	values := map[string]any{
 		"name":       user.Name,
 		"id":         user.ID,
 		"created_at": user.CreatedAt,
@@ -122,7 +121,7 @@ func TestPointerFieldValuerAndSetter(t *testing.T) {
 	checkField(t, userSchema, reflectValue, values)
 
 	// test setter
-	newValues := map[string]interface{}{
+	newValues := map[string]any{
 		"name":       "valuer_and_setter_2",
 		"id":         2,
 		"created_at": time.Now(),
@@ -141,7 +140,7 @@ func TestPointerFieldValuerAndSetter(t *testing.T) {
 
 	// test valuer and other type
 	age2 := myint(10)
-	newValues2 := map[string]interface{}{
+	newValues2 := map[string]any{
 		"name":       sql.NullString{String: "valuer_and_setter_3", Valid: true},
 		"id":         &sql.NullInt64{Int64: 3, Valid: true},
 		"created_at": tests.Now(),
@@ -161,7 +160,7 @@ func TestPointerFieldValuerAndSetter(t *testing.T) {
 
 func TestAdvancedDataTypeValuerAndSetter(t *testing.T) {
 	var (
-		userSchema, _ = schema.Parse(&AdvancedDataTypeUser{}, &sync.Map{}, schema.NamingStrategy{})
+		userSchema, _ = schema.Parse(&AdvancedDataTypeUser{}, &schema.Cache{}, schema.NamingStrategy{})
 		name          = "advanced_data_type_valuer_and_setter"
 		deletedAt     = mytime(time.Now())
 		isAdmin       = mybool(false)
@@ -178,7 +177,7 @@ func TestAdvancedDataTypeValuerAndSetter(t *testing.T) {
 	)
 
 	// test valuer
-	values := map[string]interface{}{
+	values := map[string]any{
 		"id":            user.ID,
 		"name":          user.Name,
 		"birthday":      user.Birthday,
@@ -192,7 +191,7 @@ func TestAdvancedDataTypeValuerAndSetter(t *testing.T) {
 	// test setter
 	newDeletedAt := mytime(time.Now())
 	newIsAdmin := mybool(true)
-	newValues := map[string]interface{}{
+	newValues := map[string]any{
 		"id":            sql.NullInt64{Int64: 1, Valid: true},
 		"name":          &sql.NullString{String: name + "rename", Valid: true},
 		"birthday":      time.Now(),
@@ -209,7 +208,7 @@ func TestAdvancedDataTypeValuerAndSetter(t *testing.T) {
 	}
 	checkField(t, userSchema, reflectValue, newValues)
 
-	newValues2 := map[string]interface{}{
+	newValues2 := map[string]any{
 		"id":            5,
 		"name":          name + "rename2",
 		"birthday":      time.Now(),
@@ -240,7 +239,7 @@ type UserWithPermissionControl struct {
 }
 
 func TestParseFieldWithPermission(t *testing.T) {
-	user, err := schema.Parse(&UserWithPermissionControl{}, &sync.Map{}, schema.NamingStrategy{})
+	user, err := schema.Parse(&UserWithPermissionControl{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("Failed to parse user with permission, got error %v", err)
 	}
@@ -303,7 +302,7 @@ type (
 )
 
 func TestTypeAliasField(t *testing.T) {
-	alias, err := schema.Parse(&TypeAlias{}, &sync.Map{}, schema.NamingStrategy{})
+	alias, err := schema.Parse(&TypeAlias{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("Failed to parse TypeAlias with permission, got error %v", err)
 	}

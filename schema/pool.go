@@ -2,18 +2,18 @@ package schema
 
 import (
 	"reflect"
-	"sync"
+
+	"gorm.io/gorm/internal/syncx"
 )
 
-// sync pools
 var (
-	normalPool      sync.Map
-	poolInitializer = func(reflectType reflect.Type) FieldNewValuePool {
-		v, _ := normalPool.LoadOrStore(reflectType, &sync.Pool{
-			New: func() interface{} {
+	normalPool      syncx.Map[reflect.Type, *syncx.Pool[any]]
+	poolInitializer = func(reflectType reflect.Type) *syncx.Pool[any] {
+		v, _ := normalPool.LoadOrStore(reflectType, &syncx.Pool[any]{
+			New: func() any {
 				return reflect.New(reflectType).Interface()
 			},
 		})
-		return v.(FieldNewValuePool)
+		return v
 	}
 )

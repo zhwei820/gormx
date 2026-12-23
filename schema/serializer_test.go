@@ -36,8 +36,8 @@ func TestUnixSecondSerializer_Value(t *testing.T) {
 	)
 	tests := []struct {
 		name    string
-		value   interface{}
-		want    interface{}
+		value   any
+		want    any
 		wantErr bool
 	}{
 		{

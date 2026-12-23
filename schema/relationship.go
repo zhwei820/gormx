@@ -635,7 +635,7 @@ type Constraint struct {
 
 func (constraint *Constraint) GetName() string { return constraint.Name }
 
-func (constraint *Constraint) Build() (sql string, vars []interface{}) {
+func (constraint *Constraint) Build() (sql string, vars []any) {
 	sql = "CONSTRAINT ? FOREIGN KEY ? REFERENCES ??"
 	if constraint.OnDelete != "" {
 		sql += " ON DELETE " + constraint.OnDelete
@@ -645,12 +645,12 @@ func (constraint *Constraint) Build() (sql string, vars []interface{}) {
 		sql += " ON UPDATE " + constraint.OnUpdate
 	}
 
-	foreignKeys := make([]interface{}, 0, len(constraint.ForeignKeys))
+	foreignKeys := make([]any, 0, len(constraint.ForeignKeys))
 	for _, field := range constraint.ForeignKeys {
 		foreignKeys = append(foreignKeys, clause.Column{Name: field.DBName})
 	}
 
-	references := make([]interface{}, 0, len(constraint.References))
+	references := make([]any, 0, len(constraint.References))
 	for _, field := range constraint.References {
 		references = append(references, clause.Column{Name: field.DBName})
 	}

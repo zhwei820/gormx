@@ -15,7 +15,7 @@ func TestLimit(t *testing.T) {
 	results := []struct {
 		Clauses []clause.Interface
 		Result  string
-		Vars    []interface{}
+		Vars    []any
 	}{
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{
@@ -23,52 +23,52 @@ func TestLimit(t *testing.T) {
 				Offset: 20,
 			}},
 			"SELECT * FROM `users` LIMIT ? OFFSET ?",
-			[]interface{}{limit10, 20},
+			[]any{limit10, 20},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{Limit: &limit0}},
 			"SELECT * FROM `users` LIMIT ?",
-			[]interface{}{limit0},
+			[]any{limit0},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{Limit: &limit0}, clause.Limit{Offset: 0}},
 			"SELECT * FROM `users` LIMIT ?",
-			[]interface{}{limit0},
+			[]any{limit0},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{Offset: 20}},
 			"SELECT * FROM `users` OFFSET ?",
-			[]interface{}{20},
+			[]any{20},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{Offset: 20}, clause.Limit{Offset: 30}},
 			"SELECT * FROM `users` OFFSET ?",
-			[]interface{}{30},
+			[]any{30},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{Offset: 20}, clause.Limit{Limit: &limit10}},
 			"SELECT * FROM `users` LIMIT ? OFFSET ?",
-			[]interface{}{limit10, 20},
+			[]any{limit10, 20},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{Limit: &limit10, Offset: 20}, clause.Limit{Offset: 30}},
 			"SELECT * FROM `users` LIMIT ? OFFSET ?",
-			[]interface{}{limit10, 30},
+			[]any{limit10, 30},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{Limit: &limit10, Offset: 20}, clause.Limit{Offset: 30}, clause.Limit{Offset: -10}},
 			"SELECT * FROM `users` LIMIT ?",
-			[]interface{}{limit10},
+			[]any{limit10},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{Limit: &limit10, Offset: 20}, clause.Limit{Offset: 30}, clause.Limit{Limit: &limitNeg10}},
 			"SELECT * FROM `users` OFFSET ?",
-			[]interface{}{30},
+			[]any{30},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Limit{Limit: &limit10, Offset: 20}, clause.Limit{Offset: 30}, clause.Limit{Limit: &limit50}},
 			"SELECT * FROM `users` LIMIT ? OFFSET ?",
-			[]interface{}{limit50, 30},
+			[]any{limit50, 30},
 		},
 	}
 

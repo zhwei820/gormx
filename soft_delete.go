@@ -14,7 +14,7 @@ import (
 type DeletedAt sql.NullTime
 
 // Scan implements the Scanner interface.
-func (n *DeletedAt) Scan(value interface{}) error {
+func (n *DeletedAt) Scan(value any) error {
 	return (*sql.NullTime)(n).Scan(value)
 }
 

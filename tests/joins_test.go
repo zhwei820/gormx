@@ -1,6 +1,8 @@
 package tests_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -12,12 +14,18 @@ import (
 )
 
 func TestJoins(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("joins-1", Config{Company: true, Manager: true, Account: true, NamedPet: false})
 
-	DB.Create(&user)
+	gorm.G[User](DB).Create(ctx, &user)
 
-	var user2 User
-	if err := DB.Joins("NamedPet").Joins("Company").Joins("Manager").Joins("Account").First(&user2, "users.name = ?", user.Name).Error; err != nil {
+	user2, err := gorm.G[User](DB).Join(
+		UserCols.NamedPetRel.LeftJoin(),
+		UserCols.CompanyRel.LeftJoin(),
+		UserCols.ManagerRel.LeftJoin(),
+		UserCols.AccountRel.LeftJoin(),
+	).Where(UserCols.Name.Eq(user.Name)).First(ctx)
+	if err != nil {
 		t.Fatalf("Failed to load with joins, got error: %v", err)
 	}
 
@@ -25,21 +33,26 @@ func TestJoins(t *testing.T) {
 }
 
 func TestJoinsForSlice(t *testing.T) {
+	ctx := context.Background()
 	users := []User{
 		*GetUser("slice-joins-1", Config{Company: true, Manager: true, Account: true}),
 		*GetUser("slice-joins-2", Config{Company: true, Manager: true, Account: true}),
 		*GetUser("slice-joins-3", Config{Company: true, Manager: true, Account: true}),
 	}
 
-	DB.Create(&users)
+	gorm.G[User](DB).CreateInBatches(ctx, &users, len(users))
 
 	var userIDs []uint
 	for _, user := range users {
 		userIDs = append(userIDs, user.ID)
 	}
 
-	var users2 []User
-	if err := DB.Joins("Company").Joins("Manager").Joins("Account").Find(&users2, "users.id IN ?", userIDs).Error; err != nil {
+	users2, err := gorm.G[User](DB).Join(
+		UserCols.CompanyRel.LeftJoin(),
+		UserCols.ManagerRel.LeftJoin(),
+		UserCols.AccountRel.LeftJoin(),
+	).Where(UserCols.ID.In(userIDs...)).Find(ctx)
+	if err != nil {
 		t.Fatalf("Failed to load with joins, got error: %v", err)
 	} else if len(users2) != len(users) {
 		t.Fatalf("Failed to load join users, got: %v, expect: %v", len(users2), len(users))
@@ -58,82 +71,103 @@ func TestJoinsForSlice(t *testing.T) {
 	}
 }
 
-func TestJoinConds(t *testing.T) {
-	user := *GetUser("joins-conds", Config{Account: true, Pets: 3})
-	DB.Save(&user)
+// foundOne reports whether a First/Take call found a row, failing on errors other than not found.
+func foundOne(t *testing.T, err error) int {
+	t.Helper()
+	if err == nil {
+		return 1
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("unexpected error: %v", err)
+	}
+	return 0
+}
 
-	var users1 []User
-	DB.Joins("inner join pets on pets.user_id = users.id").Where("users.name = ?", user.Name).Find(&users1)
+func TestJoinConds(t *testing.T) {
+	ctx := context.Background()
+	user := *GetUser("joins-conds", Config{Account: true, Pets: 3})
+	gorm.G[User](DB).Save(ctx, &user)
+
+	users1, _ := gorm.G[User](DB).JoinRaw("inner join pets on pets.user_id = users.id").Where(UserCols.Name.Eq(user.Name)).Find(ctx)
 	if len(users1) != 3 {
 		t.Errorf("should find two users using left join, but got %v", len(users1))
 	}
 
-	var users2 []User
-	DB.Joins("inner join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).Where("users.name = ?", user.Name).First(&users2)
-	if len(users2) != 1 {
-		t.Errorf("should find one users using left join with conditions, but got %v", len(users2))
+	_, err := gorm.G[User](DB).JoinRaw("inner join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).Where(UserCols.Name.Eq(user.Name)).First(ctx)
+	if n := foundOne(t, err); n != 1 {
+		t.Errorf("should find one users using left join with conditions, but got %v", n)
 	}
 
-	var users3 []User
-	DB.Joins("inner join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).Joins("join accounts on accounts.user_id = users.id AND accounts.number = ?", user.Account.Number).Where("users.name = ?", user.Name).First(&users3)
-	if len(users3) != 1 {
-		t.Errorf("should find one users using multiple left join conditions, but got %v", len(users3))
+	_, err = gorm.G[User](DB).JoinRaw("inner join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).JoinRaw("join accounts on accounts.user_id = users.id AND accounts.number = ?", user.Account.Number).Where(UserCols.Name.Eq(user.Name)).First(ctx)
+	if n := foundOne(t, err); n != 1 {
+		t.Errorf("should find one users using multiple left join conditions, but got %v", n)
 	}
 
-	var users4 []User
-	DB.Joins("inner join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).Joins("join accounts on accounts.user_id = users.id AND accounts.number = ?", user.Account.Number+"non-exist").Where("users.name = ?", user.Name).First(&users4)
-	if len(users4) != 0 {
-		t.Errorf("should find no user when searching with unexisting credit card, but got %v", len(users4))
+	_, err = gorm.G[User](DB).JoinRaw("inner join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).JoinRaw("join accounts on accounts.user_id = users.id AND accounts.number = ?", user.Account.Number+"non-exist").Where(UserCols.Name.Eq(user.Name)).First(ctx)
+	if n := foundOne(t, err); n != 0 {
+		t.Errorf("should find no user when searching with unexisting credit card, but got %v", n)
 	}
 
-	var users5 []User
-	db5 := DB.Joins("inner join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).Joins("join accounts on accounts.user_id = users.id AND accounts.number = ?", user.Account.Number).Where(User{Model: gorm.Model{ID: 1}}).Where(Account{Model: gorm.Model{ID: 1}}).Not(Pet{Model: gorm.Model{ID: 1}}).Find(&users5)
-	if db5.Error != nil {
-		t.Errorf("Should not raise error for join where identical fields in different tables. Error: %s", db5.Error.Error())
+	identicalFields := func(q gorm.Query[User]) gorm.Query[User] {
+		return q.Where(
+			gorm.Match(User{Model: gorm.Model{ID: 1}}),
+			gorm.SQL[User]("accounts.id = ?", 1),
+			gorm.Not(gorm.SQL[User]("pets.id = ?", 1)),
+		)
+	}
+	if _, err := gorm.G[User](DB).JoinRaw("inner join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).JoinRaw("join accounts on accounts.user_id = users.id AND accounts.number = ?", user.Account.Number).Scopes(identicalFields).Find(ctx); err != nil {
+		t.Errorf("Should not raise error for join where identical fields in different tables. Error: %s", err.Error())
 	}
 
-	var users6 []User
-	DB.Joins("inner join pets on pets.user_id = users.id AND pets.name = @Name", user.Pets[0]).Where("users.name = ?", user.Name).First(&users6)
-	if len(users6) != 1 {
-		t.Errorf("should find one users using left join with conditions, but got %v", len(users6))
+	_, err = gorm.G[User](DB).JoinRaw("inner join pets on pets.user_id = users.id AND pets.name = @Name", user.Pets[0]).Where(UserCols.Name.Eq(user.Name)).First(ctx)
+	if n := foundOne(t, err); n != 1 {
+		t.Errorf("should find one users using left join with conditions, but got %v", n)
 	}
 
-	dryDB := DB.Session(&gorm.Session{DryRun: true})
-	stmt := dryDB.Joins("left join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).Joins("join accounts on accounts.user_id = users.id AND accounts.number = ?", user.Account.Number).Where(User{Model: gorm.Model{ID: 1}}).Where(Account{Model: gorm.Model{ID: 1}}).Not(Pet{Model: gorm.Model{ID: 1}}).Find(&users5).Statement
+	sql := DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
+		gorm.G[User](tx).JoinRaw("left join pets on pets.user_id = users.id AND pets.name = ?", user.Pets[0].Name).JoinRaw("join accounts on accounts.user_id = users.id AND accounts.number = ?", user.Account.Number).Scopes(identicalFields).Find(ctx)
+		return tx
+	})
 
-	if !regexp.MustCompile("SELECT .* FROM .users. left join pets.*join accounts.*").MatchString(stmt.SQL.String()) {
-		t.Errorf("joins should be ordered, but got %v", stmt.SQL.String())
+	if !regexp.MustCompile("SELECT .* FROM .users. left join pets.*join accounts.*").MatchString(sql) {
+		t.Errorf("joins should be ordered, but got %v", sql)
 	}
 
-	iv := DB.Table(`table_invoices`).Select(`seller, SUM(total) as total, SUM(paid) as paid, SUM(balance) as balance`).Group(`seller`)
-	stmt = dryDB.Table(`table_employees`).Select(`id, name, iv.total, iv.paid, iv.balance`).Joins(`LEFT JOIN (?) AS iv ON iv.seller = table_employees.id`, iv).Scan(&user).Statement
-	if !regexp.MustCompile("SELECT id, name, iv.total, iv.paid, iv.balance FROM .table_employees. LEFT JOIN \\(SELECT seller, SUM\\(total\\) as total, SUM\\(paid\\) as paid, SUM\\(balance\\) as balance FROM .table_invoices. GROUP BY .seller.\\) AS iv ON iv.seller = table_employees.id").MatchString(stmt.SQL.String()) {
-		t.Errorf("joins should be ordered, but got %v", stmt.SQL.String())
+	iv := gorm.G[map[string]any](DB).Table(`table_invoices`).SelectRaw(`seller, SUM(total) as total, SUM(paid) as paid, SUM(balance) as balance`).GroupRaw(`seller`)
+	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
+		gorm.ScanInto[User](ctx, gorm.G[map[string]any](tx).Table(`table_employees`).SelectRaw(`id, name, iv.total, iv.paid, iv.balance`).JoinRaw(`LEFT JOIN (?) AS iv ON iv.seller = table_employees.id`, iv))
+		return tx
+	})
+	if !regexp.MustCompile("SELECT id, name, iv.total, iv.paid, iv.balance FROM .table_employees. LEFT JOIN \\(SELECT seller, SUM\\(total\\) as total, SUM\\(paid\\) as paid, SUM\\(balance\\) as balance FROM .table_invoices. GROUP BY .seller.\\) AS iv ON iv.seller = table_employees.id").MatchString(sql) {
+		t.Errorf("joins should be ordered, but got %v", sql)
 	}
 }
 
 func TestJoinOn(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("joins-on", Config{Pets: 2})
-	DB.Save(&user)
+	gorm.G[User](DB).Save(ctx, &user)
 
-	var user1 User
-	onQuery := DB.Where(&Pet{Name: "joins-on_pet_1"})
-
-	if err := DB.Joins("NamedPet", onQuery).Where("users.name = ?", user.Name).First(&user1).Error; err != nil {
+	user1, err := gorm.G[User](DB).Join(UserCols.NamedPetRel.LeftJoin(func(j gorm.JoinQuery[Pet]) gorm.JoinQuery[Pet] {
+		return j.Where(PetCols.Name.Eq("joins-on_pet_1"))
+	})).Where(UserCols.Name.Eq(user.Name)).First(ctx)
+	if err != nil {
 		t.Fatalf("Failed to load with joins on, got error: %v", err)
 	}
 
 	AssertEqual(t, user1.NamedPet.Name, "joins-on_pet_1")
 
-	onQuery2 := DB.Where(&Pet{Name: "joins-on_pet_2"})
-	var user2 User
-	if err := DB.Joins("NamedPet", onQuery2).Where("users.name = ?", user.Name).First(&user2).Error; err != nil {
+	user2, err := gorm.G[User](DB).Join(UserCols.NamedPetRel.LeftJoin(func(j gorm.JoinQuery[Pet]) gorm.JoinQuery[Pet] {
+		return j.Where(PetCols.Name.Eq("joins-on_pet_2"))
+	})).Where(UserCols.Name.Eq(user.Name)).First(ctx)
+	if err != nil {
 		t.Fatalf("Failed to load with joins on, got error: %v", err)
 	}
 	AssertEqual(t, user2.NamedPet.Name, "joins-on_pet_2")
 }
 
 func TestJoinsWithSelect(t *testing.T) {
+	ctx := context.Background()
 	type result struct {
 		ID    uint
 		PetID uint
@@ -141,11 +175,9 @@ func TestJoinsWithSelect(t *testing.T) {
 	}
 
 	user := *GetUser("joins_with_select", Config{Pets: 2})
-	DB.Save(&user)
+	gorm.G[User](DB).Save(ctx, &user)
 
-	var results []result
-
-	DB.Table("users").Select("users.id, pets.id as pet_id, pets.name").Joins("left join pets on pets.user_id = users.id").Where("users.name = ?", "joins_with_select").Scan(&results)
+	results, _ := gorm.ScanAs[result](ctx, gorm.G[User](DB).Table("users").SelectRaw("users.id, pets.id as pet_id, pets.name").JoinRaw("left join pets on pets.user_id = users.id").Where(UserCols.Name.Eq("joins_with_select")))
 
 	sort.Slice(results, func(i, j int) bool {
 		return results[i].PetID > results[j].PetID
@@ -161,13 +193,13 @@ func TestJoinsWithSelect(t *testing.T) {
 }
 
 func TestJoinWithOmit(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("joins_with_omit", Config{Pets: 2})
-	DB.Save(&user)
+	gorm.G[User](DB).Save(ctx, &user)
 
-	results := make([]*User, 0)
-
-	if err := DB.Table("users").Omit("name").Where("users.name = ?", "joins_with_omit").Joins("left join pets on pets.user_id = users.id").Find(&results).Error; err != nil {
-		return
+	results, err := gorm.G[User](DB).Table("users").Omit(UserCols.Name.Column).Where(UserCols.Name.Eq("joins_with_omit")).JoinRaw("left join pets on pets.user_id = users.id").Find(ctx)
+	if err != nil {
+		t.Fatalf("failed to query with join omit, got error: %v", err)
 	}
 
 	if len(results) != 2 || results[0].Name != "" || results[1].Name != "" {
@@ -177,22 +209,21 @@ func TestJoinWithOmit(t *testing.T) {
 }
 
 func TestJoinCount(t *testing.T) {
+	ctx := context.Background()
 	companyA := Company{Name: "A"}
 	companyB := Company{Name: "B"}
-	DB.Create(&companyA)
-	DB.Create(&companyB)
+	gorm.G[Company](DB).Create(ctx, &companyA)
+	gorm.G[Company](DB).Create(ctx, &companyB)
 
 	user := User{Name: "kingGo", CompanyID: &companyB.ID}
-	DB.Create(&user)
+	gorm.G[User](DB).Create(ctx, &user)
 
-	query := DB.Model(&User{}).Joins("Company")
+	query := gorm.G[User](DB).Join(UserCols.CompanyRel.LeftJoin())
 
-	var total int64
-	query.Count(&total)
+	query.Count(ctx)
 
-	var result User
-
-	if err := query.First(&result, user.ID).Error; err != nil {
+	result, err := query.Where(gorm.PK[User](user.ID)).First(ctx)
+	if err != nil {
 		t.Fatalf("Failed, got error: %v", err)
 	}
 
@@ -206,62 +237,75 @@ func TestJoinCount(t *testing.T) {
 }
 
 func TestJoinWithSoftDeleted(t *testing.T) {
+	ctx := context.Background()
 	user := GetUser("TestJoinWithSoftDeletedUser", Config{Account: true, NamedPet: true})
-	DB.Create(&user)
+	gorm.G[User](DB).Create(ctx, user)
 
-	var user1 User
-	DB.Model(&User{}).Joins("NamedPet").Joins("Account").First(&user1, user.ID)
+	query := gorm.G[User](DB).Join(UserCols.NamedPetRel.LeftJoin(), UserCols.AccountRel.LeftJoin()).Where(gorm.PK[User](user.ID))
+
+	user1, _ := query.First(ctx)
 	if user1.NamedPet == nil || user1.Account.ID == 0 {
 		t.Fatalf("joins NamedPet and Account should not empty:%v", user1)
 	}
 
 	// Account should empty
-	DB.Delete(&user1.Account)
+	gorm.G[Account](DB).DeleteObj(ctx, &user1.Account)
 
-	var user2 User
-	DB.Model(&User{}).Joins("NamedPet").Joins("Account").First(&user2, user.ID)
+	user2, _ := query.First(ctx)
 	if user2.NamedPet == nil || user2.Account.ID != 0 {
 		t.Fatalf("joins Account should not empty:%v", user2)
 	}
 
 	// NamedPet should empty
-	DB.Delete(&user1.NamedPet)
+	gorm.G[Pet](DB).DeleteObj(ctx, user1.NamedPet)
 
-	var user3 User
-	DB.Model(&User{}).Joins("NamedPet").Joins("Account").First(&user3, user.ID)
+	user3, _ := query.First(ctx)
 	if user3.NamedPet != nil || user2.Account.ID != 0 {
 		t.Fatalf("joins NamedPet and Account should not empty:%v", user2)
 	}
 }
 
 func TestInnerJoins(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("inner-joins-1", Config{Company: true, Manager: true, Account: true, NamedPet: false})
 
-	DB.Create(&user)
+	gorm.G[User](DB).Create(ctx, &user)
 
-	var user2 User
-	var err error
-	err = DB.InnerJoins("Company").InnerJoins("Manager").InnerJoins("Account").First(&user2, "users.name = ?", user.Name).Error
+	user2, err := gorm.G[User](DB).Join(
+		UserCols.CompanyRel.InnerJoin(),
+		UserCols.ManagerRel.InnerJoin(),
+		UserCols.AccountRel.InnerJoin(),
+	).Where(UserCols.Name.Eq(user.Name)).First(ctx)
 	AssertEqual(t, err, nil)
 	CheckUser(t, user2, user)
 
 	// inner join and NamedPet is nil
-	err = DB.InnerJoins("NamedPet").InnerJoins("Company").InnerJoins("Manager").InnerJoins("Account").First(&user2, "users.name = ?", user.Name).Error
+	_, err = gorm.G[User](DB).Join(
+		UserCols.NamedPetRel.InnerJoin(),
+		UserCols.CompanyRel.InnerJoin(),
+		UserCols.ManagerRel.InnerJoin(),
+		UserCols.AccountRel.InnerJoin(),
+	).Where(UserCols.Name.Eq(user.Name)).First(ctx)
 	AssertEqual(t, err, gorm.ErrRecordNotFound)
 
 	// mixed inner join and left join
-	var user3 User
-	err = DB.Joins("NamedPet").InnerJoins("Company").InnerJoins("Manager").InnerJoins("Account").First(&user3, "users.name = ?", user.Name).Error
+	user3, err := gorm.G[User](DB).Join(
+		UserCols.NamedPetRel.LeftJoin(),
+		UserCols.CompanyRel.InnerJoin(),
+		UserCols.ManagerRel.InnerJoin(),
+		UserCols.AccountRel.InnerJoin(),
+	).Where(UserCols.Name.Eq(user.Name)).First(ctx)
 	AssertEqual(t, err, nil)
 	CheckUser(t, user3, user)
 }
 
 func TestJoinWithSameColumnName(t *testing.T) {
+	ctx := context.Background()
 	user := GetUser("TestJoinWithSameColumnName", Config{
 		Languages: 1,
 		Pets:      1,
 	})
-	DB.Create(user)
+	gorm.G[User](DB).Create(ctx, user)
 	type UserSpeak struct {
 		UserID       uint
 		LanguageCode string
@@ -273,10 +317,9 @@ func TestJoinWithSameColumnName(t *testing.T) {
 		Pet
 	}
 
-	results := make([]Result, 0, 1)
-	DB.Select("users.*, user_speaks.*,  languages.*, pets.*").Table("users").Joins("JOIN user_speaks ON user_speaks.user_id = users.id").
-		Joins("JOIN languages ON languages.code = user_speaks.language_code").
-		Joins("LEFT OUTER JOIN pets ON pets.user_id = users.id").Find(&results)
+	results, _ := gorm.ScanAs[Result](ctx, gorm.G[User](DB).SelectRaw("users.*, user_speaks.*,  languages.*, pets.*").Table("users").JoinRaw("JOIN user_speaks ON user_speaks.user_id = users.id").
+		JoinRaw("JOIN languages ON languages.code = user_speaks.language_code").
+		JoinRaw("LEFT OUTER JOIN pets ON pets.user_id = users.id").WhereRaw("users.id = ?", user.ID))
 
 	if len(results) == 0 {
 		t.Fatalf("no record find")
@@ -288,40 +331,49 @@ func TestJoinWithSameColumnName(t *testing.T) {
 }
 
 func TestJoinArgsWithDB(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("joins-args-db", Config{Pets: 2})
-	DB.Save(&user)
+	gorm.G[User](DB).Save(ctx, &user)
+
+	findWithNamedPet := func(opt func(gorm.JoinQuery[Pet]) gorm.JoinQuery[Pet]) (User, error) {
+		return gorm.G[User](DB).Join(UserCols.NamedPetRel.LeftJoin(opt)).Where(UserCols.Name.Eq(user.Name)).First(ctx)
+	}
 
 	// test where
-	var user1 User
-	onQuery := DB.Where(&Pet{Name: "joins-args-db_pet_2"})
-	if err := DB.Joins("NamedPet", onQuery).Where("users.name = ?", user.Name).First(&user1).Error; err != nil {
+	user1, err := findWithNamedPet(func(j gorm.JoinQuery[Pet]) gorm.JoinQuery[Pet] {
+		return j.Where(PetCols.Name.Eq("joins-args-db_pet_2"))
+	})
+	if err != nil {
 		t.Fatalf("Failed to load with joins on, got error: %v", err)
 	}
 
 	AssertEqual(t, user1.NamedPet.Name, "joins-args-db_pet_2")
 
 	// test where and omit
-	onQuery2 := DB.Where(&Pet{Name: "joins-args-db_pet_2"}).Omit("Name")
-	var user2 User
-	if err := DB.Joins("NamedPet", onQuery2).Where("users.name = ?", user.Name).First(&user2).Error; err != nil {
+	user2, err := findWithNamedPet(func(j gorm.JoinQuery[Pet]) gorm.JoinQuery[Pet] {
+		return j.Where(PetCols.Name.Eq("joins-args-db_pet_2")).Omit(PetCols.Name.Column)
+	})
+	if err != nil {
 		t.Fatalf("Failed to load with joins on, got error: %v", err)
 	}
 	AssertEqual(t, user2.NamedPet.ID, user1.NamedPet.ID)
 	AssertEqual(t, user2.NamedPet.Name, "")
 
 	// test where and select
-	onQuery3 := DB.Where(&Pet{Name: "joins-args-db_pet_2"}).Select("Name")
-	var user3 User
-	if err := DB.Joins("NamedPet", onQuery3).Where("users.name = ?", user.Name).First(&user3).Error; err != nil {
+	user3, err := findWithNamedPet(func(j gorm.JoinQuery[Pet]) gorm.JoinQuery[Pet] {
+		return j.Where(PetCols.Name.Eq("joins-args-db_pet_2")).Select(PetCols.Name.Column)
+	})
+	if err != nil {
 		t.Fatalf("Failed to load with joins on, got error: %v", err)
 	}
 	AssertEqual(t, user3.NamedPet.ID, 0)
 	AssertEqual(t, user3.NamedPet.Name, "joins-args-db_pet_2")
 
 	// test select
-	onQuery4 := DB.Select("ID")
-	var user4 User
-	if err := DB.Joins("NamedPet", onQuery4).Where("users.name = ?", user.Name).First(&user4).Error; err != nil {
+	user4, err := findWithNamedPet(func(j gorm.JoinQuery[Pet]) gorm.JoinQuery[Pet] {
+		return j.Select(PetCols.ID.Column)
+	})
+	if err != nil {
 		t.Fatalf("Failed to load with joins on, got error: %v", err)
 	}
 	if user4.NamedPet.ID == 0 {
@@ -331,6 +383,7 @@ func TestJoinArgsWithDB(t *testing.T) {
 }
 
 func TestNestedJoins(t *testing.T) {
+	ctx := context.Background()
 	users := []User{
 		{
 			Name: "nested-joins-1",
@@ -355,22 +408,23 @@ func TestNestedJoins(t *testing.T) {
 		},
 	}
 
-	DB.Create(&users)
+	gorm.G[User](DB).CreateInBatches(ctx, &users, len(users))
 
 	var userIDs []uint
 	for _, user := range users {
 		userIDs = append(userIDs, user.ID)
 	}
 
-	var users2 []User
-	if err := DB.
-		Joins("Manager").
-		Joins("Manager.Company").
-		Joins("Manager.NamedPet").
-		Joins("Manager.NamedPet.Toy").
-		Joins("NamedPet").
-		Joins("NamedPet.Toy").
-		Find(&users2, "users.id IN ?", userIDs).Error; err != nil {
+	managerNamedPet := gorm.Then(UserCols.ManagerRel, UserCols.NamedPetRel)
+	users2, err := gorm.G[User](DB).Join(
+		UserCols.ManagerRel.LeftJoin(),
+		gorm.Then(UserCols.ManagerRel, UserCols.CompanyRel).LeftJoin(),
+		managerNamedPet.LeftJoin(),
+		gorm.Then(managerNamedPet, PetCols.ToyRel).LeftJoin(),
+		UserCols.NamedPetRel.LeftJoin(),
+		gorm.Then(UserCols.NamedPetRel, PetCols.ToyRel).LeftJoin(),
+	).Where(UserCols.ID.In(userIDs...)).Find(ctx)
+	if err != nil {
 		t.Fatalf("Failed to load with joins, got error: %v", err)
 	} else if len(users2) != len(users) {
 		t.Fatalf("Failed to load join users, got: %v, expect: %v", len(users2), len(users))
@@ -406,26 +460,28 @@ func TestNestedJoins(t *testing.T) {
 }
 
 func TestJoinsPreload_Issue7013(t *testing.T) {
+	ctx := context.Background()
 	manager := &User{Name: "Manager"}
-	DB.Create(manager)
+	gorm.G[User](DB).Create(ctx, manager)
 
 	var userIDs []uint
 	for i := 0; i < 21; i++ {
 		user := &User{Name: fmt.Sprintf("User%d", i), ManagerID: &manager.ID}
-		DB.Create(user)
+		gorm.G[User](DB).Create(ctx, user)
 		userIDs = append(userIDs, user.ID)
 	}
 
-	var entries []User
 	assert.NotPanics(t, func() {
-		assert.NoError(t,
-			DB.Preload("Manager.Team").
-				Joins("Manager.Company").
-				Find(&entries).Error)
+		_, err := gorm.G[User](DB).
+			Preload(gorm.Then(UserCols.ManagerRel, UserCols.TeamRel).Preload()).
+			Join(gorm.Then(UserCols.ManagerRel, UserCols.CompanyRel).LeftJoin()).
+			Find(ctx)
+		assert.NoError(t, err)
 	})
 }
 
 func TestJoinsPreload_Issue7013_RelationEmpty(t *testing.T) {
+	ctx := context.Background()
 	type (
 		Furniture struct {
 			gorm.Model
@@ -447,31 +503,40 @@ func TestJoinsPreload_Issue7013_RelationEmpty(t *testing.T) {
 		}
 	)
 
+	buildingOwner := gorm.Rel(func(b *Building) *Owner { return &b.Owner })
+	ownerFurnitures := gorm.RelMany(func(o *Owner) *[]Furniture { return &o.Furnitures })
+	ownerCompany := gorm.Rel(func(o *Owner) *Company { return &o.Company })
+
 	DB.Migrator().DropTable(&Building{}, &Owner{}, &Furniture{})
 	DB.Migrator().AutoMigrate(&Building{}, &Owner{}, &Furniture{})
 
 	home := &Building{Name: "relation_empty"}
-	DB.Create(home)
+	gorm.G[Building](DB).Create(ctx, home)
 
 	var entries []Building
 	assert.NotPanics(t, func() {
-		assert.NoError(t,
-			DB.Preload("Owner.Furnitures").
-				Joins("Owner.Company").
-				Find(&entries).Error)
+		var err error
+		entries, err = gorm.G[Building](DB).
+			Preload(gorm.Then(buildingOwner, ownerFurnitures).Preload()).
+			Join(gorm.Then(buildingOwner, ownerCompany).LeftJoin()).
+			Find(ctx)
+		assert.NoError(t, err)
 	})
 
 	AssertEqual(t, entries, []Building{{Model: home.Model, Name: "relation_empty", Owner: Owner{Company: Company{}}}})
 }
 
 func TestJoinsPreload_Issue7013_NoEntries(t *testing.T) {
+	ctx := context.Background()
 	var entries []User
 	assert.NotPanics(t, func() {
-		assert.NoError(t,
-			DB.Preload("Manager.Team").
-				Joins("Manager.Company").
-				Where("1 <> 1").
-				Find(&entries).Error)
+		var err error
+		entries, err = gorm.G[User](DB).
+			Preload(gorm.Then(UserCols.ManagerRel, UserCols.TeamRel).Preload()).
+			Join(gorm.Then(UserCols.ManagerRel, UserCols.CompanyRel).LeftJoin()).
+			WhereRaw("1 <> 1").
+			Find(ctx)
+		assert.NoError(t, err)
 	})
 
 	AssertEqual(t, len(entries), 0)

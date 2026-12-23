@@ -1,6 +1,7 @@
 package tests_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"reflect"
@@ -14,6 +15,14 @@ import (
 func toJSONString(v interface{}) []byte {
 	r, _ := json.Marshal(v)
 	return r
+}
+
+func preloadSuitPtrs[T any](values []T) []*T {
+	ptrs := make([]*T, len(values))
+	for i := range values {
+		ptrs[i] = &values[i]
+	}
+	return ptrs
 }
 
 func TestNestedPreload1(t *testing.T) {
@@ -39,13 +48,17 @@ func TestNestedPreload1(t *testing.T) {
 		t.Error(err)
 	}
 
+	ctx := context.Background()
+	level2 := gorm.Rel(func(l *Level3) *Level2 { return &l.Level2 })
+	level2Level1 := gorm.Then(level2, gorm.Rel(func(l *Level2) *Level1 { return &l.Level1 }))
+
 	want := Level3{Level2: Level2{Level1: Level1{Value: "value"}}}
-	if err := DB.Create(&want).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
-	var got Level3
-	if err := DB.Preload("Level2").Preload("Level2.Level1").Find(&got).Error; err != nil {
+	got, err := gorm.G[Level3](DB).Preload(level2.Preload(), level2Level1.Preload()).First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -53,7 +66,7 @@ func TestNestedPreload1(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got), toJSONString(want))
 	}
 
-	if err := DB.Preload("Level2").Preload("Level2.Level1").First(&got, "name = ?", "not_found").Error; err != gorm.ErrRecordNotFound {
+	if _, err := gorm.G[Level3](DB).Preload(level2.Preload(), level2Level1.Preload()).WhereRaw("name = ?", "not_found").First(ctx); err != gorm.ErrRecordNotFound {
 		t.Error(err)
 	}
 }
@@ -96,12 +109,14 @@ func TestNestedPreload2(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Create(&want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level3](DB).Create(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
-	var got Level3
-	if err := DB.Preload("Level2s.Level1s").Find(&got).Error; err != nil {
+	level2sLevel1s := gorm.Then(gorm.RelMany(func(l *Level3) *[]Level2 { return &l.Level2s }), gorm.RelManyPtr(func(l *Level2) *[]*Level1 { return &l.Level1s }))
+	got, err := gorm.G[Level3](DB).Preload(level2sLevel1s.Preload()).First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -139,12 +154,14 @@ func TestNestedPreload3(t *testing.T) {
 			{Level1: Level1{Value: "value2"}},
 		},
 	}
-	if err := DB.Create(&want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level3](DB).Create(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
-	var got Level3
-	if err := DB.Preload("Level2s.Level1").Find(&got).Error; err != nil {
+	level2sLevel1 := gorm.Then(gorm.RelMany(func(l *Level3) *[]Level2 { return &l.Level2s }), gorm.Rel(func(l *Level2) *Level1 { return &l.Level1 }))
+	got, err := gorm.G[Level3](DB).Preload(level2sLevel1.Preload()).First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -184,12 +201,14 @@ func TestNestedPreload4(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Create(&want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level3](DB).Create(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
-	var got Level3
-	if err := DB.Preload("Level2.Level1s").Find(&got).Error; err != nil {
+	level2Level1s := gorm.Then(gorm.Rel(func(l *Level3) *Level2 { return &l.Level2 }), gorm.RelMany(func(l *Level2) *[]Level1 { return &l.Level1s }))
+	got, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload()).First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -224,16 +243,18 @@ func TestNestedPreload5(t *testing.T) {
 
 	want := make([]Level3, 2)
 	want[0] = Level3{Level2: Level2{Level1: Level1{Value: "value"}}}
-	if err := DB.Create(&want[0]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[0]); err != nil {
 		t.Error(err)
 	}
 	want[1] = Level3{Level2: Level2{Level1: Level1{Value: "value2"}}}
-	if err := DB.Create(&want[1]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[1]); err != nil {
 		t.Error(err)
 	}
 
-	var got []Level3
-	if err := DB.Preload("Level2").Preload("Level2.Level1").Find(&got).Error; err != nil {
+	level2 := gorm.Rel(func(l *Level3) *Level2 { return &l.Level2 })
+	level2Level1 := gorm.Then(level2, gorm.Rel(func(l *Level2) *Level1 { return &l.Level1 }))
+	got, err := gorm.G[Level3](DB).Preload(level2.Preload(), level2Level1.Preload()).Find(context.Background())
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -281,7 +302,7 @@ func TestNestedPreload6(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Create(&want[0]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[0]); err != nil {
 		t.Error(err)
 	}
 
@@ -300,12 +321,13 @@ func TestNestedPreload6(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Create(&want[1]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[1]); err != nil {
 		t.Error(err)
 	}
 
-	var got []Level3
-	if err := DB.Preload("Level2s.Level1s").Find(&got).Error; err != nil {
+	level2sLevel1s := gorm.Then(gorm.RelMany(func(l *Level3) *[]Level2 { return &l.Level2s }), gorm.RelMany(func(l *Level2) *[]Level1 { return &l.Level1s }))
+	got, err := gorm.G[Level3](DB).Preload(level2sLevel1s.Preload()).Find(context.Background())
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -344,7 +366,7 @@ func TestNestedPreload7(t *testing.T) {
 			{Level1: Level1{Value: "value2"}},
 		},
 	}
-	if err := DB.Create(&want[0]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[0]); err != nil {
 		t.Error(err)
 	}
 
@@ -354,12 +376,13 @@ func TestNestedPreload7(t *testing.T) {
 			{Level1: Level1{Value: "value4"}},
 		},
 	}
-	if err := DB.Create(&want[1]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[1]); err != nil {
 		t.Error(err)
 	}
 
-	var got []Level3
-	if err := DB.Preload("Level2s.Level1").Find(&got).Error; err != nil {
+	level2sLevel1 := gorm.Then(gorm.RelMany(func(l *Level3) *[]Level2 { return &l.Level2s }), gorm.Rel(func(l *Level2) *Level1 { return &l.Level1 }))
+	got, err := gorm.G[Level3](DB).Preload(level2sLevel1.Preload()).Find(context.Background())
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -400,7 +423,7 @@ func TestNestedPreload8(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Create(&want[0]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[0]); err != nil {
 		t.Error(err)
 	}
 	want[1] = Level3{
@@ -411,12 +434,13 @@ func TestNestedPreload8(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Create(&want[1]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[1]); err != nil {
 		t.Error(err)
 	}
 
-	var got []Level3
-	if err := DB.Preload("Level2.Level1s").Find(&got).Error; err != nil {
+	level2Level1s := gorm.Then(gorm.Rel(func(l *Level3) *Level2 { return &l.Level2 }), gorm.RelMany(func(l *Level2) *[]Level1 { return &l.Level1s }))
+	got, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload()).Find(context.Background())
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -482,7 +506,7 @@ func TestNestedPreload9(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Create(&want[0]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[0]); err != nil {
 		t.Error(err)
 	}
 	want[1] = Level3{
@@ -505,12 +529,21 @@ func TestNestedPreload9(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Create(&want[1]).Error; err != nil {
+	if err := gorm.G[Level3](DB).Create(context.Background(), &want[1]); err != nil {
 		t.Error(err)
 	}
 
-	var got []Level3
-	if err := DB.Preload("Level2").Preload("Level2.Level1s").Preload("Level2_1").Preload("Level2_1.Level1s").Preload("Level2_1.Level1s.Level0s").Find(&got).Error; err != nil {
+	level2 := gorm.Rel(func(l *Level3) *Level2 { return &l.Level2 })
+	level2_1 := gorm.Rel(func(l *Level3) *Level2_1 { return &l.Level2_1 })
+	level2_1Level1s := gorm.Then(level2_1, gorm.RelMany(func(l *Level2_1) *[]Level1 { return &l.Level1s }))
+	got, err := gorm.G[Level3](DB).Preload(
+		level2.Preload(),
+		gorm.Then(level2, gorm.RelMany(func(l *Level2) *[]Level1 { return &l.Level1s })).Preload(),
+		level2_1.Preload(),
+		level2_1Level1s.Preload(),
+		gorm.Then(level2_1Level1s, gorm.RelMany(func(l *Level1) *[]Level0 { return &l.Level0s })).Preload(),
+	).Find(context.Background())
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -545,8 +578,9 @@ func TestNestedPreload10(t *testing.T) {
 		t.Error(err)
 	}
 
+	ctx := context.Background()
 	levelA1 := &LevelA1{Value: "foo"}
-	if err := DB.Save(levelA1).Error; err != nil {
+	if err := gorm.G[LevelA1](DB).Save(ctx, levelA1); err != nil {
 		t.Error(err)
 	}
 
@@ -566,15 +600,17 @@ func TestNestedPreload10(t *testing.T) {
 		},
 	}
 	for _, levelA2 := range want {
-		if err := DB.Save(levelA2).Error; err != nil {
+		if err := gorm.G[LevelA2](DB).Save(ctx, levelA2); err != nil {
 			t.Error(err)
 		}
 	}
 
-	var got []*LevelA2
-	if err := DB.Preload("LevelA3s.LevelA1").Find(&got).Error; err != nil {
+	levelA3sLevelA1 := gorm.Then(gorm.RelManyPtr(func(l *LevelA2) *[]*LevelA3 { return &l.LevelA3s }), gorm.RelPtr(func(l *LevelA3) **LevelA1 { return &l.LevelA1 }))
+	found, err := gorm.G[LevelA2](DB).Preload(levelA3sLevelA1.Preload()).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
+	got := preloadSuitPtrs(found)
 
 	if !reflect.DeepEqual(toJSONString(got), toJSONString(want)) {
 		t.Errorf("got %s; want %s", toJSONString(got), toJSONString(want))
@@ -606,8 +642,9 @@ func TestNestedPreload11(t *testing.T) {
 		t.Error(err)
 	}
 
+	ctx := context.Background()
 	levelB1 := &LevelB1{Value: "foo"}
-	if err := DB.Create(levelB1).Error; err != nil {
+	if err := gorm.G[LevelB1](DB).Create(ctx, levelB1); err != nil {
 		t.Error(err)
 	}
 
@@ -616,16 +653,18 @@ func TestNestedPreload11(t *testing.T) {
 		LevelB1ID: sql.NullInt64{Valid: true, Int64: int64(levelB1.ID)},
 		LevelB2s:  []*LevelB2{},
 	}
-	if err := DB.Create(levelB3).Error; err != nil {
+	if err := gorm.G[LevelB3](DB).Create(ctx, levelB3); err != nil {
 		t.Error(err)
 	}
 	levelB1.LevelB3s = []*LevelB3{levelB3}
 
 	want := []*LevelB1{levelB1}
-	var got []*LevelB1
-	if err := DB.Preload("LevelB3s.LevelB2s").Find(&got).Error; err != nil {
+	levelB3sLevelB2s := gorm.Then(gorm.RelManyPtr(func(l *LevelB1) *[]*LevelB3 { return &l.LevelB3s }), gorm.RelManyPtr(func(l *LevelB3) *[]*LevelB2 { return &l.LevelB2s }))
+	found, err := gorm.G[LevelB1](DB).Preload(levelB3sLevelB2s.Preload()).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
+	got := preloadSuitPtrs(found)
 
 	if !reflect.DeepEqual(toJSONString(got), toJSONString(want)) {
 		t.Errorf("got %s; want %s", toJSONString(got), toJSONString(want))
@@ -663,7 +702,8 @@ func TestNestedPreload12(t *testing.T) {
 			Value: "c1",
 		},
 	}
-	DB.Create(&level2)
+	ctx := context.Background()
+	gorm.G[LevelC2](DB).Create(ctx, &level2)
 
 	want := []LevelC3{
 		{
@@ -676,13 +716,15 @@ func TestNestedPreload12(t *testing.T) {
 	}
 
 	for i := range want {
-		if err := DB.Create(&want[i]).Error; err != nil {
+		if err := gorm.G[LevelC3](DB).Create(ctx, &want[i]); err != nil {
 			t.Error(err)
 		}
 	}
 
-	var got []LevelC3
-	if err := DB.Preload("LevelC2").Preload("LevelC2.LevelC1").Find(&got).Error; err != nil {
+	levelC2 := gorm.Rel(func(l *LevelC3) *LevelC2 { return &l.LevelC2 })
+	levelC2LevelC1 := gorm.Then(levelC2, gorm.Rel(func(l *LevelC2) *LevelC1 { return &l.LevelC1 }))
+	got, err := gorm.G[LevelC3](DB).Preload(levelC2.Preload(), levelC2LevelC1.Preload()).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -725,7 +767,8 @@ func TestManyToManyPreloadWithMultiPrimaryKeys(t *testing.T) {
 		{Value: "ru", LanguageCode: "ru"},
 		{Value: "en", LanguageCode: "en"},
 	}}
-	if err := DB.Save(&want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level2](DB).Save(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
@@ -733,12 +776,13 @@ func TestManyToManyPreloadWithMultiPrimaryKeys(t *testing.T) {
 		{Value: "zh", LanguageCode: "zh"},
 		{Value: "de", LanguageCode: "de"},
 	}}
-	if err := DB.Save(&want2).Error; err != nil {
+	if err := gorm.G[Level2](DB).Save(ctx, &want2); err != nil {
 		t.Error(err)
 	}
 
-	var got Level2
-	if err := DB.Preload("Level1s").Find(&got, "value = ?", "Bob").Error; err != nil {
+	level1s := gorm.RelMany(func(l *Level2) *[]Level1 { return &l.Level1s })
+	got, err := gorm.G[Level2](DB).Preload(level1s.Preload()).WhereRaw("value = ?", "Bob").First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -746,8 +790,8 @@ func TestManyToManyPreloadWithMultiPrimaryKeys(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got), toJSONString(want))
 	}
 
-	var got2 Level2
-	if err := DB.Preload("Level1s").Find(&got2, "value = ?", "Tom").Error; err != nil {
+	got2, err := gorm.G[Level2](DB).Preload(level1s.Preload()).WhereRaw("value = ?", "Tom").First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -755,8 +799,8 @@ func TestManyToManyPreloadWithMultiPrimaryKeys(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got2), toJSONString(want2))
 	}
 
-	var got3 []Level2
-	if err := DB.Preload("Level1s").Find(&got3, "value IN (?)", []string{"Bob", "Tom"}).Error; err != nil {
+	got3, err := gorm.G[Level2](DB).Preload(level1s.Preload()).WhereRaw("value IN (?)", []string{"Bob", "Tom"}).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -764,15 +808,15 @@ func TestManyToManyPreloadWithMultiPrimaryKeys(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got3), toJSONString([]Level2{got, got2}))
 	}
 
-	var got4 []Level2
-	if err := DB.Preload("Level1s", "value IN (?)", []string{"zh", "ru"}).Find(&got4, "value IN (?)", []string{"Bob", "Tom"}).Error; err != nil {
+	got4, err := gorm.G[Level2](DB).Preload(level1s.Preload(func(p gorm.PreloadQuery[Level1]) gorm.PreloadQuery[Level1] {
+		return p.WhereRaw("value IN (?)", []string{"zh", "ru"})
+	})).WhereRaw("value IN (?)", []string{"Bob", "Tom"}).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
-	var ruLevel1 Level1
-	var zhLevel1 Level1
-	DB.First(&ruLevel1, "value = ?", "ru")
-	DB.First(&zhLevel1, "value = ?", "zh")
+	ruLevel1, _ := gorm.G[Level1](DB).WhereRaw("value = ?", "ru").First(ctx)
+	zhLevel1, _ := gorm.G[Level1](DB).WhereRaw("value = ?", "zh").First(ctx)
 
 	got.Level1s = []Level1{ruLevel1}
 	got2.Level1s = []Level1{zhLevel1}
@@ -780,7 +824,7 @@ func TestManyToManyPreloadWithMultiPrimaryKeys(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got4), toJSONString([]Level2{got, got2}))
 	}
 
-	if err := DB.Preload("Level1s").Find(&got4, "value IN (?)", []string{"non-existing"}).Error; err != nil {
+	if _, err := gorm.G[Level2](DB).Preload(level1s.Preload()).WhereRaw("value IN (?)", []string{"non-existing"}).Find(ctx); err != nil {
 		t.Error(err)
 	}
 }
@@ -821,7 +865,8 @@ func TestManyToManyPreloadForNestedPointer(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Save(&want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level3](DB).Save(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
@@ -835,12 +880,13 @@ func TestManyToManyPreloadForNestedPointer(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Save(&want2).Error; err != nil {
+	if err := gorm.G[Level3](DB).Save(ctx, &want2); err != nil {
 		t.Error(err)
 	}
 
-	var got Level3
-	if err := DB.Preload("Level2.Level1s").Find(&got, "value = ?", "Bob").Error; err != nil {
+	level2Level1s := gorm.Then(gorm.RelPtr(func(l *Level3) **Level2 { return &l.Level2 }), gorm.RelManyPtr(func(l *Level2) *[]*Level1 { return &l.Level1s }))
+	got, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload()).WhereRaw("value = ?", "Bob").First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -848,8 +894,8 @@ func TestManyToManyPreloadForNestedPointer(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got), toJSONString(want))
 	}
 
-	var got2 Level3
-	if err := DB.Preload("Level2.Level1s").Find(&got2, "value = ?", "Tom").Error; err != nil {
+	got2, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload()).WhereRaw("value = ?", "Tom").First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -857,8 +903,8 @@ func TestManyToManyPreloadForNestedPointer(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got2), toJSONString(want2))
 	}
 
-	var got3 []Level3
-	if err := DB.Preload("Level2.Level1s").Find(&got3, "value IN (?)", []string{"Bob", "Tom"}).Error; err != nil {
+	got3, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload()).WhereRaw("value IN (?)", []string{"Bob", "Tom"}).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -866,18 +912,17 @@ func TestManyToManyPreloadForNestedPointer(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got3), toJSONString([]Level3{got, got2}))
 	}
 
-	var got4 []Level3
-	if err := DB.Preload("Level2.Level1s", "value IN (?)", []string{"zh", "ru"}).Find(&got4, "value IN (?)", []string{"Bob", "Tom"}).Error; err != nil {
+	got4, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload(func(p gorm.PreloadQuery[Level1]) gorm.PreloadQuery[Level1] {
+		return p.WhereRaw("value IN (?)", []string{"zh", "ru"})
+	})).WhereRaw("value IN (?)", []string{"Bob", "Tom"}).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
-	var got5 Level3
-	DB.Preload("Level2.Level1s").Find(&got5, "value = ?", "bogus")
+	gorm.G[Level3](DB).Preload(level2Level1s.Preload()).WhereRaw("value = ?", "bogus").Find(ctx)
 
-	var ruLevel1 Level1
-	var zhLevel1 Level1
-	DB.First(&ruLevel1, "value = ?", "ru")
-	DB.First(&zhLevel1, "value = ?", "zh")
+	ruLevel1, _ := gorm.G[Level1](DB).WhereRaw("value = ?", "ru").First(ctx)
+	zhLevel1, _ := gorm.G[Level1](DB).WhereRaw("value = ?", "zh").First(ctx)
 
 	got.Level2.Level1s = []*Level1{&ruLevel1}
 	got2.Level2.Level1s = []*Level1{&zhLevel1}
@@ -929,12 +974,15 @@ func TestNestedManyToManyPreload(t *testing.T) {
 		},
 	}
 
-	if err := DB.Save(&want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level3](DB).Save(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
-	var got Level3
-	if err := DB.Preload("Level2s").Preload("Level2s.Level1s").Find(&got, "value = ?", "Level3").Error; err != nil {
+	level2s := gorm.RelMany(func(l *Level3) *[]Level2 { return &l.Level2s })
+	level2sLevel1s := gorm.Then(level2s, gorm.RelManyPtr(func(l *Level2) *[]*Level1 { return &l.Level1s }))
+	got, err := gorm.G[Level3](DB).Preload(level2s.Preload(), level2sLevel1s.Preload()).WhereRaw("value = ?", "Level3").First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -942,7 +990,7 @@ func TestNestedManyToManyPreload(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got), toJSONString(want))
 	}
 
-	if err := DB.Preload("Level2s.Level1s").First(&got, "value = ?", "not_found").Error; err != gorm.ErrRecordNotFound {
+	if _, err := gorm.G[Level3](DB).Preload(level2sLevel1s.Preload()).WhereRaw("value = ?", "not_found").First(ctx); err != gorm.ErrRecordNotFound {
 		t.Error(err)
 	}
 }
@@ -984,12 +1032,14 @@ func TestNestedManyToManyPreload2(t *testing.T) {
 		},
 	}
 
-	if err := DB.Save(&want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level3](DB).Save(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
-	var got Level3
-	if err := DB.Preload("Level2.Level1s").Find(&got, "value = ?", "Level3").Error; err != nil {
+	level2Level1s := gorm.Then(gorm.RelPtr(func(l *Level3) **Level2 { return &l.Level2 }), gorm.RelManyPtr(func(l *Level2) *[]*Level1 { return &l.Level1s }))
+	got, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload()).WhereRaw("value = ?", "Level3").First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -997,7 +1047,7 @@ func TestNestedManyToManyPreload2(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got), toJSONString(want))
 	}
 
-	if err := DB.Preload("Level2.Level1s").First(&got, "value = ?", "not_found").Error; err != gorm.ErrRecordNotFound {
+	if _, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload()).WhereRaw("value = ?", "not_found").First(ctx); err != gorm.ErrRecordNotFound {
 		t.Error(err)
 	}
 }
@@ -1056,18 +1106,21 @@ func TestNestedManyToManyPreload3(t *testing.T) {
 		},
 	}
 
+	ctx := context.Background()
 	for _, want := range wants {
-		if err := DB.Save(want).Error; err != nil {
+		if err := gorm.G[Level3](DB).Save(ctx, want); err != nil {
 			t.Error(err)
 		}
 	}
 
-	var gots []*Level3
-	if err := DB.Preload("Level2.Level1s", func(db *gorm.DB) *gorm.DB {
-		return db.Order("level1.id ASC")
-	}).Find(&gots).Error; err != nil {
+	level2Level1s := gorm.Then(gorm.RelPtr(func(l *Level3) **Level2 { return &l.Level2 }), gorm.RelManyPtr(func(l *Level2) *[]*Level1 { return &l.Level1s }))
+	found, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload(func(p gorm.PreloadQuery[Level1]) gorm.PreloadQuery[Level1] {
+		return p.OrderRaw("level1.id ASC")
+	})).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
+	gots := preloadSuitPtrs(found)
 
 	if !reflect.DeepEqual(gots, wants) {
 		t.Errorf("got %s; want %s", toJSONString(gots), toJSONString(wants))
@@ -1129,18 +1182,21 @@ func TestNestedManyToManyPreload3ForStruct(t *testing.T) {
 		},
 	}
 
+	ctx := context.Background()
 	for _, want := range wants {
-		if err := DB.Save(want).Error; err != nil {
+		if err := gorm.G[Level3](DB).Save(ctx, want); err != nil {
 			t.Error(err)
 		}
 	}
 
-	var gots []*Level3
-	if err := DB.Preload("Level2.Level1s", func(db *gorm.DB) *gorm.DB {
-		return db.Order("level1.id ASC")
-	}).Find(&gots).Error; err != nil {
+	level2Level1s := gorm.Then(gorm.Rel(func(l *Level3) *Level2 { return &l.Level2 }), gorm.RelMany(func(l *Level2) *[]Level1 { return &l.Level1s }))
+	found, err := gorm.G[Level3](DB).Preload(level2Level1s.Preload(func(p gorm.PreloadQuery[Level1]) gorm.PreloadQuery[Level1] {
+		return p.OrderRaw("level1.id ASC")
+	})).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
+	gots := preloadSuitPtrs(found)
 
 	if !reflect.DeepEqual(gots, wants) {
 		t.Errorf("got %s; want %s", toJSONString(gots), toJSONString(wants))
@@ -1191,12 +1247,15 @@ func TestNestedManyToManyPreload4(t *testing.T) {
 		t.Error(err)
 	}
 
-	if err := DB.Save(&dummy).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level1](DB).Save(ctx, &dummy); err != nil {
 		t.Error(err)
 	}
 
-	var level1 Level1
-	if err := DB.Preload("Level2s").Preload("Level2s.Level3s").Preload("Level2s.Level3s.Level4s").First(&level1).Error; err != nil {
+	level2s := gorm.RelManyPtr(func(l *Level1) *[]*Level2 { return &l.Level2s })
+	level2sLevel3s := gorm.Then(level2s, gorm.RelManyPtr(func(l *Level2) *[]*Level3 { return &l.Level3s }))
+	level2sLevel3sLevel4s := gorm.Then(level2sLevel3s, gorm.RelManyPtr(func(l *Level3) *[]*Level4 { return &l.Level4s }))
+	if _, err := gorm.G[Level1](DB).Preload(level2s.Preload(), level2sLevel3s.Preload(), level2sLevel3sLevel4s.Preload()).First(ctx); err != nil {
 		t.Error(err)
 	}
 }
@@ -1224,7 +1283,8 @@ func TestManyToManyPreloadForPointer(t *testing.T) {
 		{Value: "ru"},
 		{Value: "en"},
 	}}
-	if err := DB.Save(&want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level2](DB).Save(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
@@ -1232,12 +1292,13 @@ func TestManyToManyPreloadForPointer(t *testing.T) {
 		{Value: "zh"},
 		{Value: "de"},
 	}}
-	if err := DB.Save(&want2).Error; err != nil {
+	if err := gorm.G[Level2](DB).Save(ctx, &want2); err != nil {
 		t.Error(err)
 	}
 
-	var got Level2
-	if err := DB.Preload("Level1s").Find(&got, "value = ?", "Bob").Error; err != nil {
+	level1s := gorm.RelManyPtr(func(l *Level2) *[]*Level1 { return &l.Level1s })
+	got, err := gorm.G[Level2](DB).Preload(level1s.Preload()).WhereRaw("value = ?", "Bob").First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -1245,8 +1306,8 @@ func TestManyToManyPreloadForPointer(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got), toJSONString(want))
 	}
 
-	var got2 Level2
-	if err := DB.Preload("Level1s").Find(&got2, "value = ?", "Tom").Error; err != nil {
+	got2, err := gorm.G[Level2](DB).Preload(level1s.Preload()).WhereRaw("value = ?", "Tom").First(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -1254,8 +1315,8 @@ func TestManyToManyPreloadForPointer(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got2), toJSONString(want2))
 	}
 
-	var got3 []Level2
-	if err := DB.Preload("Level1s").Find(&got3, "value IN (?)", []string{"Bob", "Tom"}).Error; err != nil {
+	got3, err := gorm.G[Level2](DB).Preload(level1s.Preload()).WhereRaw("value IN (?)", []string{"Bob", "Tom"}).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -1263,18 +1324,17 @@ func TestManyToManyPreloadForPointer(t *testing.T) {
 		t.Errorf("got %s; want %s", toJSONString(got3), toJSONString([]Level2{got, got2}))
 	}
 
-	var got4 []Level2
-	if err := DB.Preload("Level1s", "value IN (?)", []string{"zh", "ru"}).Find(&got4, "value IN (?)", []string{"Bob", "Tom"}).Error; err != nil {
+	got4, err := gorm.G[Level2](DB).Preload(level1s.Preload(func(p gorm.PreloadQuery[Level1]) gorm.PreloadQuery[Level1] {
+		return p.WhereRaw("value IN (?)", []string{"zh", "ru"})
+	})).WhereRaw("value IN (?)", []string{"Bob", "Tom"}).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
-	var got5 Level2
-	DB.Preload("Level1s").First(&got5, "value = ?", "bogus")
+	gorm.G[Level2](DB).Preload(level1s.Preload()).WhereRaw("value = ?", "bogus").First(ctx)
 
-	var ruLevel1 Level1
-	var zhLevel1 Level1
-	DB.First(&ruLevel1, "value = ?", "ru")
-	DB.First(&zhLevel1, "value = ?", "zh")
+	ruLevel1, _ := gorm.G[Level1](DB).WhereRaw("value = ?", "ru").First(ctx)
+	zhLevel1, _ := gorm.G[Level1](DB).WhereRaw("value = ?", "zh").First(ctx)
 
 	got.Level1s = []*Level1{&ruLevel1}
 	got2.Level1s = []*Level1{&zhLevel1}
@@ -1317,7 +1377,8 @@ func TestNilPointerSlice(t *testing.T) {
 			},
 		},
 	}
-	if err := DB.Save(&want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level1](DB).Save(ctx, &want); err != nil {
 		t.Error(err)
 	}
 
@@ -1325,12 +1386,14 @@ func TestNilPointerSlice(t *testing.T) {
 		Value:  "Tom",
 		Level2: nil,
 	}
-	if err := DB.Save(&want2).Error; err != nil {
+	if err := gorm.G[Level1](DB).Save(ctx, &want2); err != nil {
 		t.Fatalf("Got error %v", err)
 	}
 
-	var got []Level1
-	if err := DB.Preload("Level2").Preload("Level2.Level3").Find(&got).Error; err != nil {
+	level2 := gorm.RelPtr(func(l *Level1) **Level2 { return &l.Level2 })
+	level2Level3 := gorm.Then(level2, gorm.RelPtr(func(l *Level2) **Level3 { return &l.Level3 }))
+	got, err := gorm.G[Level1](DB).Preload(level2.Preload(), level2Level3.Preload()).Find(ctx)
+	if err != nil {
 		t.Error(err)
 	}
 
@@ -1375,15 +1438,18 @@ func TestNilPointerSlice2(t *testing.T) {
 	}
 
 	want := new(Level1)
-	if err := DB.Save(want).Error; err != nil {
+	ctx := context.Background()
+	if err := gorm.G[Level1](DB).Save(ctx, want); err != nil {
 		t.Error(err)
 	}
 
-	got := new(Level1)
-	err := DB.Preload("Level2.Level3s.Level4").Last(&got).Error
+	level2Level3s := gorm.Then(gorm.RelPtr(func(l *Level1) **Level2 { return &l.Level2 }), gorm.RelManyPtr(func(l *Level2) *[]*Level3 { return &l.Level3s }))
+	level2Level3sLevel4 := gorm.Then(level2Level3s, gorm.RelPtr(func(l *Level3) **Level4 { return &l.Level4 }))
+	last, err := gorm.G[Level1](DB).Preload(level2Level3sLevel4.Preload()).Last(ctx)
 	if err != nil {
 		t.Error(err)
 	}
+	got := &last
 
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %s; want %s", toJSONString(got), toJSONString(want))
@@ -1422,17 +1488,18 @@ func TestPrefixedPreloadDuplication(t *testing.T) {
 		t.Error(err)
 	}
 
+	ctx := context.Background()
 	lvl := &Level3{}
-	if err := DB.Save(lvl).Error; err != nil {
+	if err := gorm.G[Level3](DB).Save(ctx, lvl); err != nil {
 		t.Error(err)
 	}
 
 	sublvl1 := &Level4{Level3ID: lvl.ID}
-	if err := DB.Save(sublvl1).Error; err != nil {
+	if err := gorm.G[Level4](DB).Save(ctx, sublvl1); err != nil {
 		t.Error(err)
 	}
 	sublvl2 := &Level4{Level3ID: lvl.ID}
-	if err := DB.Save(sublvl2).Error; err != nil {
+	if err := gorm.G[Level4](DB).Save(ctx, sublvl2); err != nil {
 		t.Error(err)
 	}
 
@@ -1443,7 +1510,7 @@ func TestPrefixedPreloadDuplication(t *testing.T) {
 			Level3: lvl,
 		},
 	}
-	if err := DB.Save(&want1).Error; err != nil {
+	if err := gorm.G[Level1](DB).Save(ctx, &want1); err != nil {
 		t.Error(err)
 	}
 
@@ -1452,14 +1519,15 @@ func TestPrefixedPreloadDuplication(t *testing.T) {
 			Level3: lvl,
 		},
 	}
-	if err := DB.Save(&want2).Error; err != nil {
+	if err := gorm.G[Level1](DB).Save(ctx, &want2); err != nil {
 		t.Error(err)
 	}
 
 	want := []Level1{want1, want2}
 
-	var got []Level1
-	err := DB.Preload("Level2.Level3.Level4s").Find(&got).Error
+	level2Level3 := gorm.Then(gorm.RelPtr(func(l *Level1) **Level2 { return &l.Level2 }), gorm.RelPtr(func(l *Level2) **Level3 { return &l.Level3 }))
+	level2Level3Level4s := gorm.Then(level2Level3, gorm.RelManyPtr(func(l *Level3) *[]*Level4 { return &l.Level4s }))
+	got, err := gorm.G[Level1](DB).Preload(level2Level3Level4s.Preload()).Find(ctx)
 	if err != nil {
 		t.Error(err)
 	}
@@ -1500,14 +1568,15 @@ func TestPreloadManyToManyCallbacks(t *testing.T) {
 			{Name: "l2-1"}, {Name: "l2-2"},
 		},
 	}
-	DB.Save(&lvl)
+	ctx := context.Background()
+	gorm.G[Level1](DB).Save(ctx, &lvl)
 
 	var called int64
 	DB.Callback().Query().After("gorm:query").Register("TestPreloadManyToManyCallbacks", func(_ *gorm.DB) {
 		atomic.AddInt64(&called, 1)
 	})
 
-	DB.Preload("Level2s").First(&Level1{}, "id = ?", lvl.ID)
+	gorm.G[Level1](DB).Preload(gorm.RelMany(func(l *Level1) *[]Level2 { return &l.Level2s }).Preload()).WhereRaw("id = ?", lvl.ID).First(ctx)
 
 	if called != 3 {
 		t.Errorf("Wanted callback to be called 3 times but got %d", called)

@@ -6,12 +6,7 @@ type Set []Assignment
 
 type Assignment struct {
 	Column Column
-	Value  interface{}
-}
-
-// Assigner assignments provider interface
-type Assigner interface {
-	Assignments() []Assignment
+	Value  any
 }
 
 func (set Set) Name() string {
@@ -42,10 +37,7 @@ func (set Set) MergeClause(clause *Clause) {
 	clause.Expression = Set(copiedAssignments)
 }
 
-// Assignments implements Assigner for Set.
-func (set Set) Assignments() []Assignment { return []Assignment(set) }
-
-func Assignments(values map[string]interface{}) Set {
+func Assignments(values map[string]any) Set {
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
@@ -66,6 +58,3 @@ func AssignmentColumns(values []string) Set {
 	}
 	return assignments
 }
-
-// Assignments implements Assigner for a single Assignment.
-func (a Assignment) Assignments() []Assignment { return []Assignment{a} }

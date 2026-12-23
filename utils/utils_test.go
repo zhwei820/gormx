@@ -46,15 +46,15 @@ func TestCheckTruth(t *testing.T) {
 
 func TestToStringKey(t *testing.T) {
 	cases := []struct {
-		values []interface{}
+		values []any
 		key    string
 	}{
-		{[]interface{}{"a"}, "a"},
-		{[]interface{}{1, 2, 3}, "1_2_3"},
-		{[]interface{}{1, nil, 3}, "1_nil_3"},
-		{[]interface{}{[]interface{}{1, 2, 3}}, "[1 2 3]"},
-		{[]interface{}{[]interface{}{"1", "2", "3"}}, "[1 2 3]"},
-		{[]interface{}{[]interface{}{"1", nil, "3"}}, "[1 <nil> 3]"},
+		{[]any{"a"}, "a"},
+		{[]any{1, 2, 3}, "1_2_3"},
+		{[]any{1, nil, 3}, "1_nil_3"},
+		{[]any{[]any{1, 2, 3}}, "[1 2 3]"},
+		{[]any{[]any{"1", "2", "3"}}, "[1 2 3]"},
+		{[]any{[]any{"1", nil, "3"}}, "[1 <nil> 3]"},
 	}
 	for _, c := range cases {
 		if key := ToStringKey(c.values...); key != c.key {
@@ -96,7 +96,7 @@ func TestAssertEqual(t *testing.T) {
 	now := time.Now()
 	assertEqualTests := []struct {
 		name     string
-		src, dst interface{}
+		src, dst any
 		out      bool
 	}{
 		{"error equal", errors.New("1"), errors.New("1"), true},
@@ -117,7 +117,7 @@ func TestAssertEqual(t *testing.T) {
 func TestToString(t *testing.T) {
 	tests := []struct {
 		name string
-		in   interface{}
+		in   any
 		out  string
 	}{
 		{"int", math.MaxInt64, "9223372036854775807"},

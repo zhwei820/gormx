@@ -1,34 +1,39 @@
 package tests_test
 
 import (
+	"context"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 	. "gorm.io/gorm/utils/tests"
 )
 
 func TestCountWithGroup(t *testing.T) {
-	DB.Create([]Company{
+	ctx := context.Background()
+	companies := []Company{
 		{Name: "company_count_group_a"},
 		{Name: "company_count_group_a"},
 		{Name: "company_count_group_a"},
 		{Name: "company_count_group_b"},
 		{Name: "company_count_group_c"},
-	})
+	}
+	gorm.G[Company](DB).CreateInBatches(ctx, &companies, len(companies))
 
-	var count1 int64
-	if err := DB.Model(&Company{}).Where("name = ?", "company_count_group_a").Group("name").Count(&count1).Error; err != nil {
+	count1, err := gorm.G[Company](DB).Where(CompanyCols.Name.Eq("company_count_group_a")).Group(CompanyCols.Name.Column).Count(ctx)
+	if err != nil {
 		t.Errorf("Count should work, but got err %v", err)
 	}
 	if count1 != 1 {
 		t.Errorf("Count with group should be 1, but got count: %v", count1)
 	}
 
-	var count2 int64
-	if err := DB.Model(&Company{}).Where("name in ?", []string{"company_count_group_b", "company_count_group_c"}).Group("name").Count(&count2).Error; err != nil {
+	count2, err := gorm.G[Company](DB).Where(CompanyCols.Name.In("company_count_group_b", "company_count_group_c")).Group(CompanyCols.Name.Column).Count(ctx)
+	if err != nil {
 		t.Errorf("Count should work, but got err %v", err)
 	}
 	if count2 != 2 {
@@ -37,17 +42,24 @@ func TestCountWithGroup(t *testing.T) {
 }
 
 func TestCount(t *testing.T) {
+	ctx := context.Background()
 	var (
-		user1                 = *GetUser("count-1", Config{})
-		user2                 = *GetUser("count-2", Config{})
-		user3                 = *GetUser("count-3", Config{})
-		users                 []User
-		count, count1, count2 int64
+		user1 = *GetUser("count-1", Config{})
+		user2 = *GetUser("count-2", Config{})
+		user3 = *GetUser("count-3", Config{})
 	)
 
-	DB.Save(&user1).Save(&user2).Save(&user3)
+	gorm.G[User](DB).Save(ctx, &user1)
+	gorm.G[User](DB).Save(ctx, &user2)
+	gorm.G[User](DB).Save(ctx, &user3)
 
-	if err := DB.Where("name = ?", user1.Name).Or("name = ?", user3.Name).Find(&users).Count(&count).Error; err != nil {
+	user1Or3 := gorm.G[User](DB).Where(gorm.Or(UserCols.Name.Eq(user1.Name), UserCols.Name.Eq(user3.Name)))
+	users, err := user1Or3.Find(ctx)
+	if err != nil {
+		t.Errorf("Count should work, but got err %v", err)
+	}
+	count, err := user1Or3.Count(ctx)
+	if err != nil {
 		t.Errorf("Count should work, but got err %v", err)
 	}
 
@@ -55,7 +67,12 @@ func TestCount(t *testing.T) {
 		t.Errorf("Count() method should get correct value, expect: %v, got %v", count, len(users))
 	}
 
-	if err := DB.Model(&User{}).Where("name = ?", user1.Name).Or("name = ?", user3.Name).Count(&count).Find(&users).Error; err != nil {
+	count, err = user1Or3.Count(ctx)
+	if err != nil {
+		t.Errorf("Count should work, but got err %v", err)
+	}
+	users, err = user1Or3.Find(ctx)
+	if err != nil {
 		t.Errorf("Count should work, but got err %v", err)
 	}
 
@@ -63,20 +80,21 @@ func TestCount(t *testing.T) {
 		t.Errorf("Count() method should get correct value, expect: %v, got %v", count, len(users))
 	}
 
-	DB.Model(&User{}).Where("name = ?", user1.Name).Count(&count1).Or("name in ?", []string{user2.Name, user3.Name}).Count(&count2)
+	count1, _ := gorm.G[User](DB).Where(UserCols.Name.Eq(user1.Name)).Count(ctx)
+	count2, _ := gorm.G[User](DB).Where(gorm.Or(UserCols.Name.Eq(user1.Name), UserCols.Name.In(user2.Name, user3.Name))).Count(ctx)
 	if count1 != 1 || count2 != 3 {
 		t.Errorf("multiple count in chain should works")
 	}
 
-	tx := DB.Model(&User{}).Where("name = ?", user1.Name).Session(&gorm.Session{})
-	tx.Count(&count1)
-	tx.Or("name in ?", []string{user2.Name, user3.Name}).Count(&count2)
+	tx := DB.Session(&gorm.Session{})
+	count1, _ = gorm.G[User](tx).Where(UserCols.Name.Eq(user1.Name)).Count(ctx)
+	count2, _ = gorm.G[User](tx).Where(gorm.Or(UserCols.Name.Eq(user1.Name), UserCols.Name.In(user2.Name, user3.Name))).Count(ctx)
 	if count1 != 1 || count2 != 3 {
 		t.Errorf("count after new session should works")
 	}
 
-	var count3 int64
-	if err := DB.Model(&User{}).Where("name in ?", []string{user2.Name, user2.Name, user3.Name}).Group("id").Count(&count3).Error; err != nil {
+	count3, err := gorm.G[User](DB).Where(UserCols.Name.In(user2.Name, user2.Name, user3.Name)).Group(UserCols.ID.Column).Count(ctx)
+	if err != nil {
 		t.Errorf("Error happened when count with group, but got %v", err)
 	}
 
@@ -84,31 +102,38 @@ func TestCount(t *testing.T) {
 		t.Errorf("Should get correct count for count with group, but got %v", count3)
 	}
 
-	dryDB := DB.Session(&gorm.Session{DryRun: true})
-	result := dryDB.Table("users").Select("name").Count(&count)
-	if !regexp.MustCompile(`SELECT COUNT\(.name.\) FROM .*users.*`).MatchString(result.Statement.SQL.String()) {
-		t.Fatalf("Build count with select, but got %v", result.Statement.SQL.String())
+	sql := dryRunLastSQL(func(tx *gorm.DB) {
+		gorm.G[User](tx).Table("users").Select(UserCols.Name.Column).Count(ctx)
+	})
+	if !regexp.MustCompile(`SELECT COUNT\(.name.\) FROM .*users.*`).MatchString(sql) {
+		t.Fatalf("Build count with select, but got %v", sql)
 	}
 
-	result = dryDB.Table("users").Distinct("name").Count(&count)
-	if !regexp.MustCompile(`SELECT COUNT\(DISTINCT\(.name.\)\) FROM .*users.*`).MatchString(result.Statement.SQL.String()) {
-		t.Fatalf("Build count with select, but got %v", result.Statement.SQL.String())
+	sql = dryRunLastSQL(func(tx *gorm.DB) {
+		gorm.G[User](tx).Table("users").Distinct(UserCols.Name.Column).Count(ctx)
+	})
+	if !regexp.MustCompile(`SELECT COUNT\(DISTINCT\(.name.\)\) FROM .*users.*`).MatchString(sql) {
+		t.Fatalf("Build count with select, but got %v", sql)
 	}
 
-	var count4 int64
-	if err := DB.Table("users").Joins("LEFT JOIN companies on companies.name = users.name").Where("users.name = ?", user1.Name).Count(&count4).Error; err != nil || count4 != 1 {
+	count4, err := gorm.G[User](DB).Table("users").JoinRaw("LEFT JOIN companies on companies.name = users.name").WhereRaw("users.name = ?", user1.Name).Count(ctx)
+	if err != nil || count4 != 1 {
 		t.Errorf("count with join, got error: %v, count %v", err, count4)
 	}
 
-	var count5 int64
-	if err := DB.Table("users").Where("users.name = ?", user1.Name).Order("name").Count(&count5).Error; err != nil || count5 != 1 {
+	count5, err := gorm.G[User](DB).Table("users").WhereRaw("users.name = ?", user1.Name).OrderRaw("name").Count(ctx)
+	if err != nil || count5 != 1 {
 		t.Errorf("count with join, got error: %v, count %v", err, count)
 	}
 
-	var count6 int64
-	if err := DB.Model(&User{}).Where("name in ?", []string{user1.Name, user2.Name, user3.Name}).Select(
+	caseName := gorm.G[User](DB).Where(UserCols.Name.In(user1.Name, user2.Name, user3.Name)).SelectRaw(
 		"(CASE WHEN name=? THEN ? ELSE ? END) as name", "count-1", "main", "other",
-	).Count(&count6).Find(&users).Error; err != nil || count6 != 3 {
+	)
+	count6, err := caseName.Count(ctx)
+	if err == nil {
+		users, err = caseName.Find(ctx)
+	}
+	if err != nil || count6 != 3 {
 		t.Fatalf("Count should work, but got err %v", err)
 	}
 
@@ -119,10 +144,14 @@ func TestCount(t *testing.T) {
 
 	AssertEqual(t, users, expects)
 
-	var count7 int64
-	if err := DB.Model(&User{}).Where("name in ?", []string{user1.Name, user2.Name, user3.Name}).Select(
+	caseNameAge := gorm.G[User](DB).Where(UserCols.Name.In(user1.Name, user2.Name, user3.Name)).SelectRaw(
 		"(CASE WHEN name=? THEN ? ELSE ? END) as name, age", "count-1", "main", "other",
-	).Count(&count7).Find(&users).Error; err != nil || count7 != 3 {
+	)
+	count7, err := caseNameAge.Count(ctx)
+	if err == nil {
+		users, err = caseNameAge.Find(ctx)
+	}
+	if err != nil || count7 != 3 {
 		t.Fatalf("Count should work, but got err %v", err)
 	}
 
@@ -133,10 +162,14 @@ func TestCount(t *testing.T) {
 
 	AssertEqual(t, users, expects)
 
-	var count8 int64
-	if err := DB.Model(&User{}).Where("name in ?", []string{user1.Name, user2.Name, user3.Name}).Select(
+	caseAge := gorm.G[User](DB).Where(UserCols.Name.In(user1.Name, user2.Name, user3.Name)).SelectRaw(
 		"(CASE WHEN age=18 THEN 1 ELSE 2 END) as age", "name",
-	).Count(&count8).Find(&users).Error; err != nil || count8 != 3 {
+	)
+	count8, err := caseAge.Count(ctx)
+	if err == nil {
+		users, err = caseAge.Find(ctx)
+	}
+	if err != nil || count8 != 3 {
 		t.Fatalf("Count should work, but got err %v", err)
 	}
 
@@ -147,44 +180,53 @@ func TestCount(t *testing.T) {
 
 	AssertEqual(t, users, expects)
 
-	var count9 int64
-	if err := DB.Scopes(func(tx *gorm.DB) *gorm.DB {
-		return tx.Table("users")
-	}).Where("name in ?", []string{user1.Name, user2.Name, user3.Name}).Count(&count9).Find(&users).Error; err != nil || count9 != 3 {
+	scoped := gorm.G[User](DB).Scopes(func(q gorm.Query[User]) gorm.Query[User] {
+		return q.Table("users")
+	}).Where(UserCols.Name.In(user1.Name, user2.Name, user3.Name))
+	count9, err := scoped.Count(ctx)
+	if err == nil {
+		users, err = scoped.Find(ctx)
+	}
+	if err != nil || count9 != 3 {
 		t.Fatalf("Count should work, but got err %v", err)
 	}
 
-	var count10 int64
-	if err := DB.Model(&User{}).Select("*").Where("name in ?", []string{user1.Name, user2.Name, user3.Name}).Count(&count10).Error; err != nil || count10 != 3 {
+	count10, err := gorm.G[User](DB).SelectRaw("*").Where(UserCols.Name.In(user1.Name, user2.Name, user3.Name)).Count(ctx)
+	if err != nil || count10 != 3 {
 		t.Fatalf("Count should be 3, but got count: %v err %v", count10, err)
 	}
 
-	var count11 int64
-	sameUsers := make([]*User, 0)
 	for i := 0; i < 3; i++ {
-		sameUsers = append(sameUsers, GetUser("count-4", Config{}))
+		gorm.G[User](DB).Create(ctx, GetUser("count-4", Config{}))
 	}
-	DB.Create(sameUsers)
 
-	if err := DB.Model(&User{}).Where("name = ?", "count-4").Group("name").Count(&count11).Error; err != nil || count11 != 1 {
+	count11, err := gorm.G[User](DB).Where(UserCols.Name.Eq("count-4")).Group(UserCols.Name.Column).Count(ctx)
+	if err != nil || count11 != 1 {
 		t.Fatalf("Count should be 1, but got count: %v err %v", count11, err)
 	}
 
-	var count12 int64
-	if err := DB.Table("users").
-		Where("name in ?", []string{user1.Name, user2.Name, user3.Name}).
-		Preload("Toys", func(db *gorm.DB) *gorm.DB {
-			return db.Table("toys").Select("name")
-		}).Count(&count12).Error; err == nil {
-		t.Errorf("error should raise when using preload without schema")
-	}
-
-	var count13 int64
-	if err := DB.Model(User{}).
-		Where("name in ?", []string{user1.Name, user2.Name, user3.Name}).
-		Preload("Toys", func(db *gorm.DB) *gorm.DB {
-			return db.Table("toys").Select("name")
-		}).Count(&count13).Error; err != nil {
+	if _, err := gorm.G[User](DB).
+		Where(UserCols.Name.In(user1.Name, user2.Name, user3.Name)).
+		Preload(UserCols.ToysRel.Preload(func(p gorm.PreloadQuery[Toy]) gorm.PreloadQuery[Toy] {
+			return p.Select(ToyCols.Name.Column)
+		})).Count(ctx); err != nil {
 		t.Errorf("no error should raise when using count with preload, but got %v", err)
 	}
+}
+
+// lastSQLLogger records the SQL of the last statement it traces.
+type lastSQLLogger struct {
+	logger.Interface
+	sql string
+}
+
+func (l *lastSQLLogger) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
+	l.sql, _ = fc()
+}
+
+// dryRunLastSQL runs fn in a dry-run session and returns the last SQL it built, with vars inlined.
+func dryRunLastSQL(fn func(tx *gorm.DB)) string {
+	l := &lastSQLLogger{Interface: DB.Logger}
+	fn(DB.Session(&gorm.Session{DryRun: true, Logger: l}))
+	return l.sql
 }

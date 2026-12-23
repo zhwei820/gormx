@@ -12,31 +12,31 @@ import (
 )
 
 // prepareValues prepare values slice
-func prepareValues(values []interface{}, db *DB, columnTypes []*sql.ColumnType, columns []string) {
+func prepareValues(values []any, db *DB, columnTypes []*sql.ColumnType, columns []string) {
 	if db.Statement.Schema != nil {
 		for idx, name := range columns {
 			if field := db.Statement.Schema.LookUpField(name); field != nil {
 				values[idx] = reflect.New(reflect.PointerTo(field.FieldType)).Interface()
 				continue
 			}
-			values[idx] = new(interface{})
+			values[idx] = new(any)
 		}
 	} else if len(columnTypes) > 0 {
 		for idx, columnType := range columnTypes {
 			if columnType.ScanType() != nil {
 				values[idx] = reflect.New(reflect.PointerTo(columnType.ScanType())).Interface()
 			} else {
-				values[idx] = new(interface{})
+				values[idx] = new(any)
 			}
 		}
 	} else {
 		for idx := range columns {
-			values[idx] = new(interface{})
+			values[idx] = new(any)
 		}
 	}
 }
 
-func scanIntoMap(mapValue map[string]interface{}, values []interface{}, columns []string) {
+func scanIntoMap(mapValue map[string]any, values []any, columns []string) {
 	for idx, column := range columns {
 		if reflectValue := reflect.Indirect(reflect.Indirect(reflect.ValueOf(values[idx]))); reflectValue.IsValid() {
 			mapValue[column] = reflectValue.Interface()
@@ -51,7 +51,7 @@ func scanIntoMap(mapValue map[string]interface{}, values []interface{}, columns 
 	}
 }
 
-func (db *DB) scanIntoStruct(rows Rows, reflectValue reflect.Value, values []interface{}, fields []*schema.Field, joinFields [][]*schema.Field) {
+func (db *DB) scanIntoStruct(rows Rows, reflectValue reflect.Value, values []any, fields []*schema.Field, joinFields [][]*schema.Field) {
 	for idx, field := range fields {
 		if field != nil {
 			values[idx] = field.NewValuePool.Get()
@@ -66,7 +66,7 @@ func (db *DB) scanIntoStruct(rows Rows, reflectValue reflect.Value, values []int
 
 	db.RowsAffected++
 	db.AddError(rows.Scan(values...))
-	joinedNestedSchemaMap := make(map[string]interface{})
+	joinedNestedSchemaMap := make(map[string]any)
 	for idx, field := range fields {
 		if field == nil {
 			continue
@@ -126,7 +126,7 @@ const (
 func Scan(rows Rows, db *DB, mode ScanMode) {
 	var (
 		columns, _          = rows.Columns()
-		values              = make([]interface{}, len(columns))
+		values              = make([]any, len(columns))
 		initialized         = mode&ScanInitialized != 0
 		update              = mode&ScanUpdate != 0
 		onConflictDonothing = mode&ScanOnConflictDoNothing != 0
@@ -144,7 +144,7 @@ func Scan(rows Rows, db *DB, mode ScanMode) {
 	db.RowsAffected = 0
 
 	switch dest := db.Statement.Dest.(type) {
-	case map[string]interface{}, *map[string]interface{}:
+	case map[string]any, *map[string]any:
 		if initialized || rows.Next() {
 			columnTypes, _ := rows.ColumnTypes()
 			prepareValues(values, db, columnTypes, columns)
@@ -152,18 +152,18 @@ func Scan(rows Rows, db *DB, mode ScanMode) {
 			db.RowsAffected++
 			db.AddError(rows.Scan(values...))
 
-			mapValue, ok := dest.(map[string]interface{})
+			mapValue, ok := dest.(map[string]any)
 			if !ok {
-				if v, ok := dest.(*map[string]interface{}); ok {
+				if v, ok := dest.(*map[string]any); ok {
 					if *v == nil {
-						*v = map[string]interface{}{}
+						*v = map[string]any{}
 					}
 					mapValue = *v
 				}
 			}
 			scanIntoMap(mapValue, values, columns)
 		}
-	case *[]map[string]interface{}:
+	case *[]map[string]any:
 		columnTypes, _ := rows.ColumnTypes()
 		for initialized || rows.Next() {
 			prepareValues(values, db, columnTypes, columns)
@@ -172,7 +172,7 @@ func Scan(rows Rows, db *DB, mode ScanMode) {
 			db.RowsAffected++
 			db.AddError(rows.Scan(values...))
 
-			mapValue := map[string]interface{}{}
+			mapValue := map[string]any{}
 			scanIntoMap(mapValue, values, columns)
 			*dest = append(*dest, mapValue)
 		}
@@ -211,7 +211,7 @@ func Scan(rows Rows, db *DB, mode ScanMode) {
 
 		if sch != nil {
 			if reflectValueType != sch.ModelType && reflectValueType.Kind() == reflect.Struct {
-				sch, _ = schema.Parse(db.Statement.Dest, db.cacheStore, db.NamingStrategy)
+				sch, _ = schema.Parse(db.Statement.Dest, &db.cacheStore.schemas, db.NamingStrategy)
 			}
 
 			if len(columns) == 1 {
@@ -275,10 +275,10 @@ func Scan(rows Rows, db *DB, mode ScanMode) {
 								continue
 							}
 						}
-						var val interface{}
+						var val any
 						values[idx] = &val
 					} else {
-						var val interface{}
+						var val any
 						values[idx] = &val
 					}
 				}

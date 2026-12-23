@@ -2,7 +2,6 @@ package callbacks
 
 import (
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
@@ -11,7 +10,7 @@ import (
 	"gorm.io/gorm/schema"
 )
 
-var schemaCache = &sync.Map{}
+var schemaCache = &schema.Cache{}
 
 func TestConvertToCreateValues_DestType_Slice(t *testing.T) {
 	type user struct {
@@ -46,8 +45,7 @@ func TestConvertToCreateValues_DestType_Slice(t *testing.T) {
 				NowFunc: func() time.Time { return time.Time{} },
 			},
 			Statement: &gorm.Statement{
-				Settings: sync.Map{},
-				Schema:   s,
+				Schema: s,
 			},
 		},
 		ReflectValue: reflect.ValueOf(dest),
@@ -60,7 +58,7 @@ func TestConvertToCreateValues_DestType_Slice(t *testing.T) {
 	expected := clause.Values{
 		// column has value + defaultValue column has value (which should have a stable order)
 		Columns: []clause.Column{{Name: "name"}, {Name: "email"}, {Name: "age"}, {Name: "id"}},
-		Values: [][]interface{}{
+		Values: [][]any{
 			{"alice", "email", 18, 1},
 			{"bob", "email", 19, 2},
 		},

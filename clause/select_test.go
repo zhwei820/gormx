@@ -11,7 +11,7 @@ func TestSelect(t *testing.T) {
 	results := []struct {
 		Clauses []clause.Interface
 		Result  string
-		Vars    []interface{}
+		Vars    []any
 	}{
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}},
@@ -35,9 +35,9 @@ func TestSelect(t *testing.T) {
 			[]clause.Interface{clause.Select{
 				Expression: clause.CommaExpression{
 					Exprs: []clause.Expression{
-						clause.NamedExpr{"?", []interface{}{clause.Column{Name: "id"}}},
-						clause.NamedExpr{"?", []interface{}{clause.Column{Name: "name"}}},
-						clause.NamedExpr{"LENGTH(?)", []interface{}{clause.Column{Name: "mobile"}}},
+						clause.NamedExpr{"?", []any{clause.Column{Name: "id"}}},
+						clause.NamedExpr{"?", []any{clause.Column{Name: "name"}}},
+						clause.NamedExpr{"LENGTH(?)", []any{clause.Column{Name: "mobile"}}},
 					},
 				},
 			}, clause.From{}},
@@ -49,7 +49,7 @@ func TestSelect(t *testing.T) {
 					Exprs: []clause.Expression{
 						clause.Expr{
 							SQL: "? as name",
-							Vars: []interface{}{
+							Vars: []any{
 								clause.Eq{
 									Column: clause.Column{Name: "age"},
 									Value:  18,
@@ -60,7 +60,7 @@ func TestSelect(t *testing.T) {
 				},
 			}, clause.From{}},
 			"SELECT `age` = ? as name FROM `users`",
-			[]interface{}{18},
+			[]any{18},
 		},
 	}
 

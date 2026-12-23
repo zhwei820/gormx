@@ -37,19 +37,19 @@ func (l *slogLogger) LogMode(level LogLevel) Interface {
 	return &newLogger
 }
 
-func (l *slogLogger) Info(ctx context.Context, msg string, data ...interface{}) {
+func (l *slogLogger) Info(ctx context.Context, msg string, data ...any) {
 	if l.LogLevel >= Info {
 		l.log(ctx, slog.LevelInfo, msg, slog.Any("data", data))
 	}
 }
 
-func (l *slogLogger) Warn(ctx context.Context, msg string, data ...interface{}) {
+func (l *slogLogger) Warn(ctx context.Context, msg string, data ...any) {
 	if l.LogLevel >= Warn {
 		l.log(ctx, slog.LevelWarn, msg, slog.Any("data", data))
 	}
 }
 
-func (l *slogLogger) Error(ctx context.Context, msg string, data ...interface{}) {
+func (l *slogLogger) Error(ctx context.Context, msg string, data ...any) {
 	if l.LogLevel >= Error {
 		l.log(ctx, slog.LevelError, msg, slog.Any("data", data))
 	}
@@ -108,7 +108,7 @@ func (l *slogLogger) log(ctx context.Context, level slog.Level, msg string, args
 }
 
 // ParamsFilter filter params
-func (l *slogLogger) ParamsFilter(ctx context.Context, sql string, params ...interface{}) (string, []interface{}) {
+func (l *slogLogger) ParamsFilter(ctx context.Context, sql string, params ...any) (string, []any) {
 	if l.Parameterized {
 		return sql, nil
 	}

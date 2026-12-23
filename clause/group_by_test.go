@@ -11,7 +11,7 @@ func TestGroupBy(t *testing.T) {
 	results := []struct {
 		Clauses []clause.Interface
 		Result  string
-		Vars    []interface{}
+		Vars    []any
 	}{
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.GroupBy{
@@ -19,7 +19,7 @@ func TestGroupBy(t *testing.T) {
 				Having:  []clause.Expression{clause.Eq{"role", "admin"}},
 			}},
 			"SELECT * FROM `users` GROUP BY `role` HAVING `role` = ?",
-			[]interface{}{"admin"},
+			[]any{"admin"},
 		},
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.GroupBy{
@@ -30,7 +30,7 @@ func TestGroupBy(t *testing.T) {
 				Having:  []clause.Expression{clause.Neq{"gender", "U"}},
 			}},
 			"SELECT * FROM `users` GROUP BY `role`,`gender` HAVING `role` = ? AND `gender` <> ?",
-			[]interface{}{"admin", "U"},
+			[]any{"admin", "U"},
 		},
 	}
 

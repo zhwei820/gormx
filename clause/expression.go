@@ -20,7 +20,7 @@ type NegationExpressionBuilder interface {
 // Expr raw expression
 type Expr struct {
 	SQL                string
-	Vars               []interface{}
+	Vars               []any
 	WithoutParentheses bool
 }
 
@@ -60,7 +60,7 @@ func (expr Expr) Build(builder Builder) {
 // NamedExpr raw expression for named expr
 type NamedExpr struct {
 	SQL  string
-	Vars []interface{}
+	Vars []any
 }
 
 // Build build raw expression
@@ -69,14 +69,14 @@ func (expr NamedExpr) Build(builder Builder) {
 		idx              int
 		inName           bool
 		afterParenthesis bool
-		namedMap         = make(map[string]interface{}, len(expr.Vars))
+		namedMap         = make(map[string]any, len(expr.Vars))
 	)
 
 	for _, v := range expr.Vars {
 		switch value := v.(type) {
 		case sql.NamedArg:
 			namedMap[value.Name] = value.Value
-		case map[string]interface{}:
+		case map[string]any:
 			for k, v := range value {
 				namedMap[k] = v
 			}
@@ -158,7 +158,7 @@ func (expr NamedExpr) Build(builder Builder) {
 
 // processValue handles different value types appropriately for SQL parameter binding
 // It checks for driver.Valuer first, then handles slices/arrays, and finally adds single values
-func processValue(builder Builder, value interface{}) {
+func processValue(builder Builder, value any) {
 	if _, ok := value.(driver.Valuer); ok {
 		builder.AddVar(builder, value)
 		return
@@ -183,8 +183,8 @@ func processValue(builder Builder, value interface{}) {
 
 // IN Whether a value is within a set of values
 type IN struct {
-	Column interface{}
-	Values []interface{}
+	Column any
+	Values []any
 }
 
 func (in IN) Build(builder Builder) {
@@ -194,7 +194,7 @@ func (in IN) Build(builder Builder) {
 	case 0:
 		builder.WriteString(" IN (NULL)")
 	case 1:
-		if _, ok := in.Values[0].([]interface{}); !ok {
+		if _, ok := in.Values[0].([]any); !ok {
 			builder.WriteString(" = ")
 			builder.AddVar(builder, in.Values[0])
 			break
@@ -214,7 +214,7 @@ func (in IN) NegationBuild(builder Builder) {
 	case 0:
 		builder.WriteString(" IS NOT NULL")
 	case 1:
-		if _, ok := in.Values[0].([]interface{}); !ok {
+		if _, ok := in.Values[0].([]any); !ok {
 			builder.WriteString(" <> ")
 			builder.AddVar(builder, in.Values[0])
 			break
@@ -230,15 +230,15 @@ func (in IN) NegationBuild(builder Builder) {
 
 // Eq equal to for where
 type Eq struct {
-	Column interface{}
-	Value  interface{}
+	Column any
+	Value  any
 }
 
 func (eq Eq) Build(builder Builder) {
 	builder.WriteQuoted(eq.Column)
 
 	switch eq.Value.(type) {
-	case []string, []int, []int32, []int64, []uint, []uint32, []uint64, []interface{}:
+	case []string, []int, []int32, []int64, []uint, []uint32, []uint64, []any:
 		rv := reflect.ValueOf(eq.Value)
 		if rv.Len() == 0 {
 			builder.WriteString(" IN (NULL)")
@@ -273,7 +273,7 @@ func (neq Neq) Build(builder Builder) {
 	builder.WriteQuoted(neq.Column)
 
 	switch neq.Value.(type) {
-	case []string, []int, []int32, []int64, []uint, []uint32, []uint64, []interface{}:
+	case []string, []int, []int32, []int64, []uint, []uint32, []uint64, []any:
 		builder.WriteString(" NOT IN (")
 		rv := reflect.ValueOf(neq.Value)
 		for i := 0; i < rv.Len(); i++ {
@@ -364,7 +364,7 @@ func (like Like) NegationBuild(builder Builder) {
 	builder.AddVar(builder, like.Value)
 }
 
-func eqNil(value interface{}) bool {
+func eqNil(value any) bool {
 	if valuer, ok := value.(driver.Valuer); ok && !eqNilReflect(valuer) {
 		value, _ = valuer.Value()
 	}
@@ -372,7 +372,7 @@ func eqNil(value interface{}) bool {
 	return value == nil || eqNilReflect(value)
 }
 
-func eqNilReflect(value interface{}) bool {
+func eqNilReflect(value any) bool {
 	reflectValue := reflect.ValueOf(value)
 	return reflectValue.Kind() == reflect.Ptr && reflectValue.IsNil()
 }

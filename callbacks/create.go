@@ -14,22 +14,10 @@ import (
 // BeforeCreate before create hooks
 func BeforeCreate(db *gorm.DB) {
 	if db.Error == nil && db.Statement.Schema != nil && !db.Statement.SkipHooks && (db.Statement.Schema.BeforeSave || db.Statement.Schema.BeforeCreate) {
-		callMethod(db, func(value interface{}, tx *gorm.DB) (called bool) {
-			if db.Statement.Schema.BeforeSave {
-				if i, ok := value.(BeforeSaveInterface); ok {
-					called = true
-					db.AddError(i.BeforeSave(tx))
-				}
-			}
-
-			if db.Statement.Schema.BeforeCreate {
-				if i, ok := value.(BeforeCreateInterface); ok {
-					called = true
-					db.AddError(i.BeforeCreate(tx))
-				}
-			}
-			return called
-		})
+		callHooks(db,
+			hook(db.Statement.Schema.BeforeSave, BeforeSaveInterface.BeforeSave),
+			hook(db.Statement.Schema.BeforeCreate, BeforeCreateInterface.BeforeCreate),
+		)
 	}
 }
 
@@ -152,14 +140,14 @@ func Create(config *Config) func(db *gorm.DB) {
 		// append @id column with value for auto-increment primary key
 		// the @id value is correct, when: 1. without setting auto-increment primary key, 2. database AutoIncrementIncrement = 1
 		switch values := db.Statement.Dest.(type) {
-		case map[string]interface{}:
+		case map[string]any:
 			values[pkFieldName] = insertID
-		case *map[string]interface{}:
+		case *map[string]any:
 			(*values)[pkFieldName] = insertID
-		case []map[string]interface{}, *[]map[string]interface{}:
-			mapValues, ok := values.([]map[string]interface{})
+		case []map[string]any, *[]map[string]any:
+			mapValues, ok := values.([]map[string]any)
 			if !ok {
-				if v, ok := values.(*[]map[string]interface{}); ok {
+				if v, ok := values.(*[]map[string]any); ok {
 					if *v != nil {
 						mapValues = *v
 					}
@@ -222,22 +210,10 @@ func Create(config *Config) func(db *gorm.DB) {
 // AfterCreate after create hooks
 func AfterCreate(db *gorm.DB) {
 	if db.Error == nil && db.Statement.Schema != nil && !db.Statement.SkipHooks && (db.Statement.Schema.AfterSave || db.Statement.Schema.AfterCreate) {
-		callMethod(db, func(value interface{}, tx *gorm.DB) (called bool) {
-			if db.Statement.Schema.AfterCreate {
-				if i, ok := value.(AfterCreateInterface); ok {
-					called = true
-					db.AddError(i.AfterCreate(tx))
-				}
-			}
-
-			if db.Statement.Schema.AfterSave {
-				if i, ok := value.(AfterSaveInterface); ok {
-					called = true
-					db.AddError(i.AfterSave(tx))
-				}
-			}
-			return called
-		})
+		callHooks(db,
+			hook(db.Statement.Schema.AfterCreate, AfterCreateInterface.AfterCreate),
+			hook(db.Statement.Schema.AfterSave, AfterSaveInterface.AfterSave),
+		)
 	}
 }
 
@@ -246,13 +222,13 @@ func ConvertToCreateValues(stmt *gorm.Statement) (values clause.Values) {
 	curTime := stmt.DB.NowFunc()
 
 	switch value := stmt.Dest.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		values = ConvertMapToValuesForCreate(stmt, value)
-	case *map[string]interface{}:
+	case *map[string]any:
 		values = ConvertMapToValuesForCreate(stmt, *value)
-	case []map[string]interface{}:
+	case []map[string]any:
 		values = ConvertSliceOfMapToValuesForCreate(stmt, value)
-	case *[]map[string]interface{}:
+	case *[]map[string]any:
 		values = ConvertSliceOfMapToValuesForCreate(stmt, *value)
 	default:
 		var (
@@ -281,10 +257,10 @@ func ConvertToCreateValues(stmt *gorm.Statement) (values clause.Values) {
 			}
 
 			stmt.SQL.Grow(rValLen * 18)
-			stmt.Vars = make([]interface{}, 0, rValLen*len(values.Columns))
-			values.Values = make([][]interface{}, rValLen)
+			stmt.Vars = make([]any, 0, rValLen*len(values.Columns))
+			values.Values = make([][]any, rValLen)
 
-			defaultValueFieldsHavingValue := map[*schema.Field][]interface{}{}
+			defaultValueFieldsHavingValue := map[*schema.Field][]any{}
 			for i := 0; i < rValLen; i++ {
 				rv := reflect.Indirect(stmt.ReflectValue.Index(i))
 				if !rv.IsValid() {
@@ -292,7 +268,7 @@ func ConvertToCreateValues(stmt *gorm.Statement) (values clause.Values) {
 					return
 				}
 
-				values.Values[i] = make([]interface{}, len(values.Columns))
+				values.Values[i] = make([]any, len(values.Columns))
 				for idx, column := range values.Columns {
 					field := stmt.Schema.FieldsByDBName[column.Name]
 					if values.Values[i][idx], isZero = field.ValueOf(stmt.Context, rv); isZero {
@@ -313,7 +289,7 @@ func ConvertToCreateValues(stmt *gorm.Statement) (values clause.Values) {
 					if v, ok := selectColumns[field.DBName]; (ok && v) || (!ok && !restricted) {
 						if rvOfvalue, isZero := field.ValueOf(stmt.Context, rv); !isZero {
 							if len(defaultValueFieldsHavingValue[field]) == 0 {
-								defaultValueFieldsHavingValue[field] = make([]interface{}, rValLen)
+								defaultValueFieldsHavingValue[field] = make([]any, rValLen)
 							}
 							defaultValueFieldsHavingValue[field][i] = rvOfvalue
 						}
@@ -334,7 +310,7 @@ func ConvertToCreateValues(stmt *gorm.Statement) (values clause.Values) {
 				}
 			}
 		case reflect.Struct:
-			values.Values = [][]interface{}{make([]interface{}, len(values.Columns))}
+			values.Values = [][]any{make([]any, len(values.Columns))}
 			for idx, column := range values.Columns {
 				field := stmt.Schema.FieldsByDBName[column.Name]
 				if values.Values[0][idx], isZero = field.ValueOf(stmt.Context, stmt.ReflectValue); isZero {

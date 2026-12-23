@@ -7,18 +7,12 @@ import (
 // ConstraintInterface database constraint interface
 type ConstraintInterface interface {
 	GetName() string
-	Build() (sql string, vars []interface{})
+	Build() (sql string, vars []any)
 }
 
 // GormDataTypeInterface gorm data type interface
 type GormDataTypeInterface interface {
 	GormDataType() string
-}
-
-// FieldNewValuePool field new scan value pool
-type FieldNewValuePool interface {
-	Get() interface{}
-	Put(interface{})
 }
 
 // CreateClausesInterface create clauses interface

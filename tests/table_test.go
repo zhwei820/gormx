@@ -1,6 +1,7 @@
 package tests_test
 
 import (
+	"context"
 	"regexp"
 	"sync"
 	"testing"
@@ -22,76 +23,114 @@ func (UserWithTable) TableName() string {
 	return "gorm.user"
 }
 
+type captureStatementKey struct{}
+
+var captureRegistered sync.Map
+
+// dryRunStatement runs fn on a dry-run session of db and returns the statement built by its last query or create.
+func dryRunStatement(t *testing.T, db *gorm.DB, fn func(ctx context.Context, tx *gorm.DB)) *gorm.Statement {
+	t.Helper()
+	if _, loaded := captureRegistered.LoadOrStore(db.Callback(), true); !loaded {
+		capture := func(d *gorm.DB) {
+			if p, ok := d.Statement.Context.Value(captureStatementKey{}).(**gorm.Statement); ok {
+				*p = d.Statement
+			}
+		}
+		db.Callback().Query().After("gorm:query").Register("tests:capture_statement", capture)
+		db.Callback().Create().After("gorm:create").Register("tests:capture_statement", capture)
+	}
+	var captured *gorm.Statement
+	ctx := context.WithValue(context.Background(), captureStatementKey{}, &captured)
+	// dry-run queries keep the session's context rather than the finisher's
+	fn(ctx, db.Session(&gorm.Session{DryRun: true, Context: ctx}))
+	if captured == nil {
+		t.Fatalf("no statement captured")
+	}
+	return captured
+}
+
 func TestTable(t *testing.T) {
 	dryDB := DB.Session(&gorm.Session{DryRun: true})
 
-	r := dryDB.Table("`user`").Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT \\* FROM `user`").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r := dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) { gorm.G[User](tx).Table("`user`").Find(ctx) })
+	if !regexp.MustCompile("SELECT \\* FROM `user`").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("user as u").Select("name").Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT .name. FROM user as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).Table("user as u").Select(UserCols.Name.Column).Find(ctx)
+	})
+	if !regexp.MustCompile("SELECT .name. FROM user as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("`people`").Table("`user`").Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT \\* FROM `user`").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) { gorm.G[User](tx).Table("`people`").Table("`user`").Find(ctx) })
+	if !regexp.MustCompile("SELECT \\* FROM `user`").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("people as p").Table("user as u").Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT \\* FROM user as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).Table("people as p").Table("user as u").Find(ctx)
+	})
+	if !regexp.MustCompile("SELECT \\* FROM user as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("people as p").Table("user").Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT \\* FROM .user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) { gorm.G[User](tx).Table("people as p").Table("user").Find(ctx) })
+	if !regexp.MustCompile("SELECT \\* FROM .user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("gorm.people").Table("user").Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT \\* FROM .user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) { gorm.G[User](tx).Table("gorm.people").Table("user").Find(ctx) })
+	if !regexp.MustCompile("SELECT \\* FROM .user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("gorm.user").Select("name").Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT .name. FROM .gorm.\\..user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).Table("gorm.user").Select(UserCols.Name.Column).Find(ctx)
+	})
+	if !regexp.MustCompile("SELECT .name. FROM .gorm.\\..user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Select("name").Find(&UserWithTable{}).Statement
-	if !regexp.MustCompile("SELECT .name. FROM .gorm.\\..user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) { gorm.G[UserWithTable](tx).SelectRaw("name").Find(ctx) })
+	if !regexp.MustCompile("SELECT .name. FROM .gorm.\\..user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Create(&UserWithTable{}).Statement
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) { gorm.G[UserWithTable](tx).Create(ctx, &UserWithTable{}) })
 	if DB.Dialector.Name() != "sqlite" {
-		if !regexp.MustCompile(`INSERT INTO .gorm.\..user. (.*name.*) VALUES (.*)`).MatchString(r.Statement.SQL.String()) {
-			t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+		if !regexp.MustCompile(`INSERT INTO .gorm.\..user. (.*name.*) VALUES (.*)`).MatchString(r.SQL.String()) {
+			t.Errorf("Table with escape character, got %v", r.SQL.String())
 		}
 	} else {
-		if !regexp.MustCompile(`INSERT INTO .user. (.*name.*) VALUES (.*)`).MatchString(r.Statement.SQL.String()) {
-			t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+		if !regexp.MustCompile(`INSERT INTO .user. (.*name.*) VALUES (.*)`).MatchString(r.SQL.String()) {
+			t.Errorf("Table with escape character, got %v", r.SQL.String())
 		}
 	}
 
-	r = dryDB.Table("(?) as u", DB.Model(&User{}).Select("name")).Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT \\* FROM \\(SELECT .name. FROM .users. WHERE .users.\\..deleted_at. IS NULL\\) as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).TableExpr("(?) as u", gorm.G[User](DB).Select(UserCols.Name.Column).Query).Find(ctx)
+	})
+	if !regexp.MustCompile("SELECT \\* FROM \\(SELECT .name. FROM .users. WHERE .users.\\..deleted_at. IS NULL\\) as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("(?) as u, (?) as p", DB.Model(&User{}).Select("name"), DB.Model(&Pet{}).Select("name")).Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT \\* FROM \\(SELECT .name. FROM .users. WHERE .users.\\..deleted_at. IS NULL\\) as u, \\(SELECT .name. FROM .pets. WHERE .pets.\\..deleted_at. IS NULL\\) as p WHERE .u.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).TableExpr("(?) as u, (?) as p", gorm.G[User](DB).Select(UserCols.Name.Column).Query, gorm.G[Pet](DB).Select(PetCols.Name.Column).Query).Find(ctx)
+	})
+	if !regexp.MustCompile("SELECT \\* FROM \\(SELECT .name. FROM .users. WHERE .users.\\..deleted_at. IS NULL\\) as u, \\(SELECT .name. FROM .pets. WHERE .pets.\\..deleted_at. IS NULL\\) as p WHERE .u.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Where("name = ?", 1).Table("(?) as u, (?) as p", DB.Model(&User{}).Select("name").Where("name = ?", 2), DB.Model(&Pet{}).Where("name = ?", 4).Select("name")).Where("name = ?", 3).Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT \\* FROM \\(SELECT .name. FROM .users. WHERE name = .+ AND .users.\\..deleted_at. IS NULL\\) as u, \\(SELECT .name. FROM .pets. WHERE name = .+ AND .pets.\\..deleted_at. IS NULL\\) as p WHERE name = .+ AND name = .+ AND .u.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).WhereRaw("name = ?", 1).TableExpr("(?) as u, (?) as p", gorm.G[User](DB).Select(UserCols.Name.Column).WhereRaw("name = ?", 2), gorm.G[Pet](DB).WhereRaw("name = ?", 4).Select(PetCols.Name.Column)).WhereRaw("name = ?", 3).Find(ctx)
+	})
+	if !regexp.MustCompile("SELECT \\* FROM \\(SELECT .name. FROM .users. WHERE name = .+ AND .users.\\..deleted_at. IS NULL\\) as u, \\(SELECT .name. FROM .pets. WHERE name = .+ AND .pets.\\..deleted_at. IS NULL\\) as p WHERE name = .+ AND name = .+ AND .u.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	AssertEqual(t, r.Statement.Vars, []interface{}{2, 4, 1, 3})
+	AssertEqual(t, r.Vars, []interface{}{2, 4, 1, 3})
 }
 
 func TestTableWithAllFields(t *testing.T) {
@@ -99,56 +138,66 @@ func TestTableWithAllFields(t *testing.T) {
 	userQuery := "SELECT .*user.*id.*user.*created_at.*user.*updated_at.*user.*deleted_at.*user.*name.*user.*age" +
 		".*user.*birthday.*user.*company_id.*user.*manager_id.*user.*active.* "
 
-	r := dryDB.Table("`user`").Find(&User{}).Statement
-	if !regexp.MustCompile(userQuery + "FROM `user`").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r := dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) { gorm.G[User](tx).Table("`user`").Find(ctx) })
+	if !regexp.MustCompile(userQuery + "FROM `user`").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("user as u").Select("name").Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT .name. FROM user as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).Table("user as u").Select(UserCols.Name.Column).Find(ctx)
+	})
+	if !regexp.MustCompile("SELECT .name. FROM user as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("gorm.user").Select("name").Find(&User{}).Statement
-	if !regexp.MustCompile("SELECT .name. FROM .gorm.\\..user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).Table("gorm.user").Select(UserCols.Name.Column).Find(ctx)
+	})
+	if !regexp.MustCompile("SELECT .name. FROM .gorm.\\..user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Select("name").Find(&UserWithTable{}).Statement
-	if !regexp.MustCompile("SELECT .name. FROM .gorm.\\..user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) { gorm.G[UserWithTable](tx).SelectRaw("name").Find(ctx) })
+	if !regexp.MustCompile("SELECT .name. FROM .gorm.\\..user. WHERE .user.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Create(&UserWithTable{}).Statement
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) { gorm.G[UserWithTable](tx).Create(ctx, &UserWithTable{}) })
 	if DB.Dialector.Name() != "sqlite" {
-		if !regexp.MustCompile(`INSERT INTO .gorm.\..user. (.*name.*) VALUES (.*)`).MatchString(r.Statement.SQL.String()) {
-			t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+		if !regexp.MustCompile(`INSERT INTO .gorm.\..user. (.*name.*) VALUES (.*)`).MatchString(r.SQL.String()) {
+			t.Errorf("Table with escape character, got %v", r.SQL.String())
 		}
 	} else {
-		if !regexp.MustCompile(`INSERT INTO .user. (.*name.*) VALUES (.*)`).MatchString(r.Statement.SQL.String()) {
-			t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+		if !regexp.MustCompile(`INSERT INTO .user. (.*name.*) VALUES (.*)`).MatchString(r.SQL.String()) {
+			t.Errorf("Table with escape character, got %v", r.SQL.String())
 		}
 	}
 
 	userQueryCharacter := "SELECT .*u.*id.*u.*created_at.*u.*updated_at.*u.*deleted_at.*u.*name.*u.*age.*u.*birthday" +
 		".*u.*company_id.*u.*manager_id.*u.*active.* "
 
-	r = dryDB.Table("(?) as u", DB.Model(&User{}).Select("name")).Find(&User{}).Statement
-	if !regexp.MustCompile(userQueryCharacter + "FROM \\(SELECT .name. FROM .users. WHERE .users.\\..deleted_at. IS NULL\\) as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).TableExpr("(?) as u", gorm.G[User](DB).Select(UserCols.Name.Column).Query).Find(ctx)
+	})
+	if !regexp.MustCompile(userQueryCharacter + "FROM \\(SELECT .name. FROM .users. WHERE .users.\\..deleted_at. IS NULL\\) as u WHERE .u.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Table("(?) as u, (?) as p", DB.Model(&User{}).Select("name"), DB.Model(&Pet{}).Select("name")).Find(&User{}).Statement
-	if !regexp.MustCompile(userQueryCharacter + "FROM \\(SELECT .name. FROM .users. WHERE .users.\\..deleted_at. IS NULL\\) as u, \\(SELECT .name. FROM .pets. WHERE .pets.\\..deleted_at. IS NULL\\) as p WHERE .u.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).TableExpr("(?) as u, (?) as p", gorm.G[User](DB).Select(UserCols.Name.Column).Query, gorm.G[Pet](DB).Select(PetCols.Name.Column).Query).Find(ctx)
+	})
+	if !regexp.MustCompile(userQueryCharacter + "FROM \\(SELECT .name. FROM .users. WHERE .users.\\..deleted_at. IS NULL\\) as u, \\(SELECT .name. FROM .pets. WHERE .pets.\\..deleted_at. IS NULL\\) as p WHERE .u.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	r = dryDB.Where("name = ?", 1).Table("(?) as u, (?) as p", DB.Model(&User{}).Select("name").Where("name = ?", 2), DB.Model(&Pet{}).Where("name = ?", 4).Select("name")).Where("name = ?", 3).Find(&User{}).Statement
-	if !regexp.MustCompile(userQueryCharacter + "FROM \\(SELECT .name. FROM .users. WHERE name = .+ AND .users.\\..deleted_at. IS NULL\\) as u, \\(SELECT .name. FROM .pets. WHERE name = .+ AND .pets.\\..deleted_at. IS NULL\\) as p WHERE name = .+ AND name = .+ AND .u.\\..deleted_at. IS NULL").MatchString(r.Statement.SQL.String()) {
-		t.Errorf("Table with escape character, got %v", r.Statement.SQL.String())
+	r = dryRunStatement(t, dryDB, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[User](tx).WhereRaw("name = ?", 1).TableExpr("(?) as u, (?) as p", gorm.G[User](DB).Select(UserCols.Name.Column).WhereRaw("name = ?", 2), gorm.G[Pet](DB).WhereRaw("name = ?", 4).Select(PetCols.Name.Column)).WhereRaw("name = ?", 3).Find(ctx)
+	})
+	if !regexp.MustCompile(userQueryCharacter + "FROM \\(SELECT .name. FROM .users. WHERE name = .+ AND .users.\\..deleted_at. IS NULL\\) as u, \\(SELECT .name. FROM .pets. WHERE name = .+ AND .pets.\\..deleted_at. IS NULL\\) as p WHERE name = .+ AND name = .+ AND .u.\\..deleted_at. IS NULL").MatchString(r.SQL.String()) {
+		t.Errorf("Table with escape character, got %v", r.SQL.String())
 	}
 
-	AssertEqual(t, r.Statement.Vars, []interface{}{2, 4, 1, 3})
+	AssertEqual(t, r.Vars, []interface{}{2, 4, 1, 3})
 }
 
 type UserWithTableNamer struct {
@@ -167,9 +216,9 @@ func TestTableWithNamer(t *testing.T) {
 		},
 	})
 
-	sql := db.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&UserWithTableNamer{}).Find(&UserWithTableNamer{})
-	})
+	sql := dryRunStatement(t, db, func(ctx context.Context, tx *gorm.DB) {
+		gorm.G[UserWithTableNamer](tx).Find(ctx)
+	}).SQL.String()
 
 	if !regexp.MustCompile("SELECT \\* FROM `t_users`").MatchString(sql) {
 		t.Errorf("Table with namer, got %v", sql)
@@ -187,7 +236,7 @@ func TestPostgresTableWithIdentifierLength(t *testing.T) {
 
 	t.Run("default", func(t *testing.T) {
 		db, _ := gorm.Open(postgres.Open(postgresDSN), &gorm.Config{})
-		user, err := schema.Parse(&LongString{}, &sync.Map{}, db.Config.NamingStrategy)
+		user, err := schema.Parse(&LongString{}, &schema.Cache{}, db.Config.NamingStrategy)
 		if err != nil {
 			t.Fatalf("failed to parse user unique, got error %v", err)
 		}
@@ -209,7 +258,7 @@ func TestPostgresTableWithIdentifierLength(t *testing.T) {
 			NamingStrategy: schema.NamingStrategy{},
 		})
 
-		user, err := schema.Parse(&LongString{}, &sync.Map{}, db.Config.NamingStrategy)
+		user, err := schema.Parse(&LongString{}, &schema.Cache{}, db.Config.NamingStrategy)
 		if err != nil {
 			t.Fatalf("failed to parse user unique, got error %v", err)
 		}
@@ -234,7 +283,7 @@ func TestPostgresTableWithIdentifierLength(t *testing.T) {
 			},
 		})
 
-		user, err := schema.Parse(&LongString{}, &sync.Map{}, db.Config.NamingStrategy)
+		user, err := schema.Parse(&LongString{}, &schema.Cache{}, db.Config.NamingStrategy)
 		if err != nil {
 			t.Fatalf("failed to parse user unique, got error %v", err)
 		}
@@ -263,7 +312,7 @@ func TestGaussDBTableWithIdentifierLength(t *testing.T) {
 
 	t.Run("default", func(t *testing.T) {
 		db, _ := gorm.Open(gaussdb.Open(gaussdbDSN), &gorm.Config{})
-		user, err := schema.Parse(&LongString{}, &sync.Map{}, db.Config.NamingStrategy)
+		user, err := schema.Parse(&LongString{}, &schema.Cache{}, db.Config.NamingStrategy)
 		if err != nil {
 			t.Fatalf("failed to parse user unique, got error %v", err)
 		}
@@ -285,7 +334,7 @@ func TestGaussDBTableWithIdentifierLength(t *testing.T) {
 			NamingStrategy: schema.NamingStrategy{},
 		})
 
-		user, err := schema.Parse(&LongString{}, &sync.Map{}, db.Config.NamingStrategy)
+		user, err := schema.Parse(&LongString{}, &schema.Cache{}, db.Config.NamingStrategy)
 		if err != nil {
 			t.Fatalf("failed to parse user unique, got error %v", err)
 		}
@@ -310,7 +359,7 @@ func TestGaussDBTableWithIdentifierLength(t *testing.T) {
 			},
 		})
 
-		user, err := schema.Parse(&LongString{}, &sync.Map{}, db.Config.NamingStrategy)
+		user, err := schema.Parse(&LongString{}, &schema.Cache{}, db.Config.NamingStrategy)
 		if err != nil {
 			t.Fatalf("failed to parse user unique, got error %v", err)
 		}

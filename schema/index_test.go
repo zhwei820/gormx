@@ -1,7 +1,6 @@
 package schema_test
 
 import (
-	"sync"
 	"testing"
 
 	"gorm.io/gorm/schema"
@@ -56,7 +55,7 @@ type CompIdxLevel2B struct {
 }
 
 func TestParseIndex(t *testing.T) {
-	user, err := schema.Parse(&UserIndex{}, &sync.Map{}, schema.NamingStrategy{})
+	user, err := schema.Parse(&UserIndex{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse user index, got error %v", err)
 	}
@@ -190,7 +189,7 @@ func TestParseIndexWithUniqueIndexAndUnique(t *testing.T) {
 		FieldH1 string `gorm:"unique;uniqueIndex:uniq_field_h1_h2"` // unique and mul uniqueIndex
 		FieldH2 string `gorm:"uniqueIndex:uniq_field_h1_h2"`        // unique and mul uniqueIndex
 	}
-	indexSchema, err := schema.Parse(&IndexTest{}, &sync.Map{}, schema.NamingStrategy{})
+	indexSchema, err := schema.Parse(&IndexTest{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse user index, got error %v", err)
 	}

@@ -1,6 +1,8 @@
 package tests_test
 
 import (
+	"context"
+	"database/sql"
 	"os"
 	"sort"
 	"strconv"
@@ -91,8 +93,7 @@ func CheckPet(t *testing.T, pet Pet, expect Pet) {
 
 func doCheckPet(t *testing.T, pet Pet, expect Pet, unscoped bool) {
 	if pet.ID != 0 {
-		var newPet Pet
-		if err := db(unscoped).Where("id = ?", pet.ID).First(&newPet).Error; err != nil {
+		if newPet, err := scoped[Pet](unscoped).Where(PetCols.ID.Eq(pet.ID)).First(context.Background()); err != nil {
 			t.Fatalf("errors happened when query: %v", err)
 		} else {
 			AssertObjEqual(t, newPet, pet, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "UserID", "Name")
@@ -119,8 +120,7 @@ func CheckUser(t *testing.T, user User, expect User) {
 
 func doCheckUser(t *testing.T, user User, expect User, unscoped bool) {
 	if user.ID != 0 {
-		var newUser User
-		if err := db(unscoped).Where("id = ?", user.ID).First(&newUser).Error; err != nil {
+		if newUser, err := scoped[User](unscoped).Where(UserCols.ID.Eq(user.ID)).First(context.Background()); err != nil {
 			t.Fatalf("errors happened when query: %v", err)
 		} else {
 			AssertObjEqual(t, newUser, user, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "Age", "Birthday",
@@ -138,8 +138,7 @@ func doCheckUser(t *testing.T, user User, expect User, unscoped bool) {
 			if !user.Account.UserID.Valid {
 				t.Errorf("Account's foreign key should be saved")
 			} else {
-				var account Account
-				db(unscoped).First(&account, "user_id = ?", user.ID)
+				account, _ := scoped[Account](unscoped).Where(AccountCols.UserID.Eq(sql.NullInt64{Int64: int64(user.ID), Valid: true})).First(context.Background())
 				AssertObjEqual(t, account, user.Account, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "UserID",
 					"Number")
 			}
@@ -199,8 +198,7 @@ func doCheckUser(t *testing.T, user User, expect User, unscoped bool) {
 			if user.ManagerID == nil {
 				t.Errorf("Manager's foreign key should be saved")
 			} else {
-				var manager User
-				db(unscoped).First(&manager, "id = ?", *user.ManagerID)
+				manager, _ := scoped[User](unscoped).Where(UserCols.ID.Eq(*user.ManagerID)).First(context.Background())
 				AssertObjEqual(t, manager, user.Manager, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "Age",
 					"Birthday", "CompanyID", "ManagerID", "Active")
 				AssertObjEqual(t, manager, expect.Manager, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "Age",
@@ -318,10 +316,52 @@ func isSqlite() bool {
 	return os.Getenv("GORM_DIALECT") == "sqlite"
 }
 
-func db(unscoped bool) *gorm.DB {
+// scoped queries M, including soft-deleted rows when unscoped.
+func scoped[M any](unscoped bool) gorm.Query[M] {
+	q := gorm.G[M](DB).Query
 	if unscoped {
-		return DB.Unscoped()
-	} else {
-		return DB
+		q = q.Unscoped()
+	}
+	return q
+}
+
+// AssertAssociationCount checks the number of rel records of owner, which is an M, *M, []M or []*M.
+// For a User owner it also checks a freshly loaded copy.
+func AssertAssociationCount[M, R any](t *testing.T, owner any, rel gorm.Relation[M, R], result int64, reason string) {
+	t.Helper()
+	ctx := context.Background()
+	var assoc gorm.Assoc[M, R]
+	switch o := owner.(type) {
+	case M:
+		assoc = rel.Of(DB, &o)
+	case *M:
+		assoc = rel.Of(DB, o)
+	case []M:
+		assoc = rel.OfAll(DB, &o)
+	case []*M:
+		assoc = rel.OfAllPtr(DB, &o)
+	default:
+		t.Fatalf("unsupported owner %T for %s", owner, rel.Name())
+	}
+	if count, err := assoc.Count(ctx); err != nil || count != result {
+		t.Fatalf("invalid %v count %v, expects: %v got %v (err %v)", rel.Name(), reason, result, count, err)
+	}
+
+	var id uint
+	switch u := owner.(type) {
+	case User:
+		id = u.ID
+	case *User:
+		id = u.ID
+	}
+	if id == 0 {
+		return
+	}
+	fresh, err := gorm.G[M](DB).Where(gorm.PK[M](id)).First(ctx)
+	if err != nil {
+		return
+	}
+	if count, err := rel.Of(DB, &fresh).Count(ctx); err != nil || count != result {
+		t.Fatalf("invalid %v count %v, expects: %v got %v (err %v)", rel.Name(), reason, result, count, err)
 	}
 }

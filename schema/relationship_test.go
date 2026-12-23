@@ -1,7 +1,6 @@
 package schema_test
 
 import (
-	"sync"
 	"testing"
 	"time"
 
@@ -10,8 +9,8 @@ import (
 	"gorm.io/gorm/utils/tests"
 )
 
-func checkStructRelation(t *testing.T, data interface{}, relations ...Relation) {
-	if s, err := schema.Parse(data, &sync.Map{}, schema.NamingStrategy{}); err != nil {
+func checkStructRelation(t *testing.T, data any, relations ...Relation) {
+	if s, err := schema.Parse(data, &schema.Cache{}, schema.NamingStrategy{}); err != nil {
 		t.Errorf("Failed to parse schema, got error %v", err)
 	} else {
 		for _, rel := range relations {
@@ -487,8 +486,8 @@ func TestSelfReferentialMany2Many(t *testing.T) {
 		ID         int32 `gorm:"primaryKey"`
 		Name       string
 		CreatedBy  int32
-		Creators   []User      `gorm:"foreignKey:CreatedBy"`
-		AnotherPro interface{} `gorm:"-"`
+		Creators   []User `gorm:"foreignKey:CreatedBy"`
+		AnotherPro any    `gorm:"-"`
 	}
 
 	checkStructRelation(t, &User{}, Relation{
@@ -496,7 +495,7 @@ func TestSelfReferentialMany2Many(t *testing.T) {
 		References: []Reference{{"ID", "User", "CreatedBy", "User", "", true}},
 	})
 
-	user, err := schema.Parse(&User{}, &sync.Map{}, schema.NamingStrategy{})
+	user, err := schema.Parse(&User{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse schema")
 	}
@@ -525,7 +524,7 @@ func TestEmbeddedRelation(t *testing.T) {
 		},
 	})
 
-	userSchema, err := schema.Parse(&CreatedUser{}, &sync.Map{}, schema.NamingStrategy{})
+	userSchema, err := schema.Parse(&CreatedUser{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse schema, got error %v", err)
 	}
@@ -567,7 +566,7 @@ func TestEmbeddedHas(t *testing.T) {
 		Toys []Toy `gorm:"polymorphic:Owner;"`
 	}
 
-	s, err := schema.Parse(&User{}, &sync.Map{}, schema.NamingStrategy{})
+	s, err := schema.Parse(&User{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("Failed to parse schema, got error %v", err)
 	}
@@ -617,7 +616,7 @@ func TestPolymorphic(t *testing.T) {
 			Toy  Toy `gorm:"polymorphic:Owner;"`
 		}
 
-		s, err := schema.Parse(&Cat{}, &sync.Map{}, schema.NamingStrategy{})
+		s, err := schema.Parse(&Cat{}, &schema.Cache{}, schema.NamingStrategy{})
 		if err != nil {
 			t.Fatalf("Failed to parse schema, got error %v", err)
 		}
@@ -654,7 +653,7 @@ func TestPolymorphic(t *testing.T) {
 			Toy  Toy `gorm:"polymorphic:Owner;polymorphicType:Type;polymorphicId:RefId"`
 		}
 
-		s, err := schema.Parse(&Cat{}, &sync.Map{}, schema.NamingStrategy{})
+		s, err := schema.Parse(&Cat{}, &schema.Cache{}, schema.NamingStrategy{})
 		if err != nil {
 			t.Fatalf("Failed to parse schema, got error %v", err)
 		}
@@ -691,7 +690,7 @@ func TestPolymorphic(t *testing.T) {
 			Toy  Toy `gorm:"polymorphic:Owner;polymorphicType:Type"`
 		}
 
-		s, err := schema.Parse(&Cat{}, &sync.Map{}, schema.NamingStrategy{})
+		s, err := schema.Parse(&Cat{}, &schema.Cache{}, schema.NamingStrategy{})
 		if err != nil {
 			t.Fatalf("Failed to parse schema, got error %v", err)
 		}
@@ -728,7 +727,7 @@ func TestPolymorphic(t *testing.T) {
 			Toys []Toy `gorm:"polymorphic:Owner;"`
 		}
 
-		s, err := schema.Parse(&Cat{}, &sync.Map{}, schema.NamingStrategy{})
+		s, err := schema.Parse(&Cat{}, &schema.Cache{}, schema.NamingStrategy{})
 		if err != nil {
 			t.Fatalf("Failed to parse schema, got error %v", err)
 		}
@@ -765,7 +764,7 @@ func TestPolymorphic(t *testing.T) {
 			Toys []Toy `gorm:"polymorphicType:Type;polymorphicId:RefId"`
 		}
 
-		s, err := schema.Parse(&Cat{}, &sync.Map{}, schema.NamingStrategy{})
+		s, err := schema.Parse(&Cat{}, &schema.Cache{}, schema.NamingStrategy{})
 		if err != nil {
 			t.Fatalf("Failed to parse schema, got error %v", err)
 		}
@@ -818,7 +817,7 @@ func TestEmbeddedBelongsTo(t *testing.T) {
 		CountryMixin
 	}
 
-	s, err := schema.Parse(&Org{}, &sync.Map{}, schema.NamingStrategy{})
+	s, err := schema.Parse(&Org{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Errorf("Failed to parse schema, got error %v", err)
 	}
@@ -980,7 +979,7 @@ func (Book) TableName() string {
 func TestParseConstraintNameWithSchemaQualifiedLongTableName(t *testing.T) {
 	s, err := schema.Parse(
 		&Book{},
-		&sync.Map{},
+		&schema.Cache{},
 		schema.NamingStrategy{IdentifierMaxLength: 64},
 	)
 	if err != nil {
@@ -1021,7 +1020,7 @@ type Info2 struct {
 }
 
 func TestDataRace(t *testing.T) {
-	syncMap := &sync.Map{}
+	syncMap := &schema.Cache{}
 	for i := 0; i < 10; i++ {
 		go func() {
 			schema.Parse(&Info1{}, syncMap, schema.NamingStrategy{IdentifierMaxLength: 64})

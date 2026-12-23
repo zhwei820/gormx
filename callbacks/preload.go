@@ -15,14 +15,14 @@ import (
 // parsePreloadMap extracts nested preloads. e.g.
 //
 //	// schema has a "k0" relation and a "k7.k8" embedded relation
-//	parsePreloadMap(schema, map[string][]interface{}{
+//	parsePreloadMap(schema, map[string][]any{
 //		clause.Associations: {"arg1"},
 //		"k1":                {"arg2"},
 //		"k2.k3":             {"arg3"},
 //		"k4.k5.k6":          {"arg4"},
 //	})
 //	// preloadMap is
-//	map[string]map[string][]interface{}{
+//	map[string]map[string][]any{
 //		"k0": {},
 //		"k7": {
 //			"k8": {},
@@ -35,11 +35,11 @@ import (
 //			"k5.k6": {"arg4"},
 //		},
 //	}
-func parsePreloadMap(s *schema.Schema, preloads map[string][]interface{}) map[string]map[string][]interface{} {
-	preloadMap := map[string]map[string][]interface{}{}
-	setPreloadMap := func(name, value string, args []interface{}) {
+func parsePreloadMap(s *schema.Schema, preloads map[string][]any) map[string]map[string][]any {
+	preloadMap := map[string]map[string][]any{}
+	setPreloadMap := func(name, value string, args []any) {
 		if _, ok := preloadMap[name]; !ok {
-			preloadMap[name] = map[string][]interface{}{}
+			preloadMap[name] = map[string][]any{}
 		}
 		if value != "" {
 			preloadMap[name][value] = args
@@ -87,7 +87,7 @@ func embeddedValues(embeddedRelations *schema.Relationships) []string {
 // If the current relationship is embedded or joined, current query will be ignored.
 //
 //nolint:cyclop
-func preloadEntryPoint(db *gorm.DB, joins []string, relationships *schema.Relationships, preloads map[string][]interface{}, associationsConds []interface{}) error {
+func preloadEntryPoint(db *gorm.DB, joins []string, relationships *schema.Relationships, preloads map[string][]any, associationsConds []any) error {
 	preloadMap := parsePreloadMap(db.Statement.Schema, preloads)
 
 	// avoid random traversal of the map
@@ -166,9 +166,9 @@ func preloadEntryPoint(db *gorm.DB, joins []string, relationships *schema.Relati
 	return nil
 }
 
-func preloadDB(db *gorm.DB, reflectValue reflect.Value, dest interface{}) *gorm.DB {
+func preloadDB(db *gorm.DB, reflectValue reflect.Value, dest any) *gorm.DB {
 	tx := db.Session(&gorm.Session{Context: db.Statement.Context, NewDB: true, SkipHooks: db.Statement.SkipHooks, Initialized: true})
-	db.Statement.Settings.Range(func(k, v interface{}) bool {
+	db.Statement.Settings.Range(func(k string, v any) bool {
 		tx.Statement.Settings.Store(k, v)
 		return true
 	})
@@ -182,15 +182,15 @@ func preloadDB(db *gorm.DB, reflectValue reflect.Value, dest interface{}) *gorm.
 	return tx
 }
 
-func preload(tx *gorm.DB, rel *schema.Relationship, conds []interface{}, preloads map[string][]interface{}) error {
+func preload(tx *gorm.DB, rel *schema.Relationship, conds []any, preloads map[string][]any) error {
 	var (
 		reflectValue     = tx.Statement.ReflectValue
 		relForeignKeys   []string
 		relForeignFields []*schema.Field
 		foreignFields    []*schema.Field
-		foreignValues    [][]interface{}
+		foreignValues    [][]any
 		identityMap      = map[string][]reflect.Value{}
-		inlineConds      []interface{}
+		inlineConds      []any
 	)
 
 	if rel.JoinTable != nil {
@@ -206,7 +206,7 @@ func preload(tx *gorm.DB, rel *schema.Relationship, conds []interface{}, preload
 				joinForeignFields = append(joinForeignFields, ref.ForeignKey)
 				foreignFields = append(foreignFields, ref.PrimaryKey)
 			} else if ref.PrimaryValue != "" {
-				tx = tx.Where(clause.Eq{Column: ref.ForeignKey.DBName, Value: ref.PrimaryValue})
+				tx = ops.Where(tx, clause.Eq{Column: ref.ForeignKey.DBName, Value: ref.PrimaryValue})
 			} else {
 				joinRelForeignFields = append(joinRelForeignFields, ref.ForeignKey)
 				relForeignKeys = append(relForeignKeys, ref.PrimaryKey.DBName)
@@ -221,13 +221,13 @@ func preload(tx *gorm.DB, rel *schema.Relationship, conds []interface{}, preload
 
 		joinResults := rel.JoinTable.MakeSlice().Elem()
 		column, values := schema.ToQueryValues(clause.CurrentTable, joinForeignKeys, joinForeignValues)
-		if err := tx.Where(clause.IN{Column: column, Values: values}).Find(joinResults.Addr().Interface()).Error; err != nil {
+		if err := ops.Find(ops.Where(tx, clause.IN{Column: column, Values: values}), joinResults.Addr().Interface()).Error; err != nil {
 			return err
 		}
 
 		// convert join identity map to relation identity map
-		fieldValues := make([]interface{}, len(joinForeignFields))
-		joinFieldValues := make([]interface{}, len(joinRelForeignFields))
+		fieldValues := make([]any, len(joinForeignFields))
+		joinFieldValues := make([]any, len(joinRelForeignFields))
 		for i := 0; i < joinResults.Len(); i++ {
 			joinIndexValue := joinResults.Index(i)
 			for idx, field := range joinForeignFields {
@@ -252,7 +252,7 @@ func preload(tx *gorm.DB, rel *schema.Relationship, conds []interface{}, preload
 				relForeignFields = append(relForeignFields, ref.ForeignKey)
 				foreignFields = append(foreignFields, ref.PrimaryKey)
 			} else if ref.PrimaryValue != "" {
-				tx = tx.Where(clause.Eq{Column: ref.ForeignKey.DBName, Value: ref.PrimaryValue})
+				tx = ops.Where(tx, clause.Eq{Column: ref.ForeignKey.DBName, Value: ref.PrimaryValue})
 			} else {
 				relForeignKeys = append(relForeignKeys, ref.PrimaryKey.DBName)
 				relForeignFields = append(relForeignFields, ref.PrimaryKey)
@@ -268,14 +268,14 @@ func preload(tx *gorm.DB, rel *schema.Relationship, conds []interface{}, preload
 
 	// nested preload
 	for p, pvs := range preloads {
-		tx = tx.Preload(p, pvs...)
+		tx = ops.Preload(tx, p, pvs...)
 	}
 
 	reflectResults := rel.FieldSchema.MakeSlice().Elem()
 	column, values := schema.ToQueryValues(clause.CurrentTable, relForeignKeys, foreignValues)
 
 	if len(values) != 0 {
-		tx = tx.Model(reflectResults.Addr().Interface()).Where(clause.IN{Column: column, Values: values})
+		tx = ops.Where(ops.Model(tx, reflectResults.Addr().Interface()), clause.IN{Column: column, Values: values})
 
 		for _, cond := range conds {
 			if fc, ok := cond.(func(*gorm.DB) *gorm.DB); ok {
@@ -286,15 +286,15 @@ func preload(tx *gorm.DB, rel *schema.Relationship, conds []interface{}, preload
 		}
 
 		if len(inlineConds) > 0 {
-			tx = tx.Where(inlineConds[0], inlineConds[1:]...)
+			tx = ops.Where(tx, inlineConds[0], inlineConds[1:]...)
 		}
 
-		if err := tx.Find(reflectResults.Addr().Interface()).Error; err != nil {
+		if err := ops.Find(tx, reflectResults.Addr().Interface()).Error; err != nil {
 			return err
 		}
 	}
 
-	fieldValues := make([]interface{}, len(relForeignFields))
+	fieldValues := make([]any, len(relForeignFields))
 
 	// clean up old values before preloading
 	switch reflectValue.Kind() {

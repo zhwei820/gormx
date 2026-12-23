@@ -19,8 +19,8 @@ type Writer interface {
 // Builder builder interface
 type Builder interface {
 	Writer
-	WriteQuoted(field interface{})
-	AddVar(Writer, ...interface{})
+	WriteQuoted(field any)
+	AddVar(Writer, ...any)
 	AddError(error) error
 }
 

@@ -2,7 +2,6 @@ package schema_test
 
 import (
 	"reflect"
-	"sync"
 	"testing"
 
 	"gorm.io/gorm/schema"
@@ -16,7 +15,7 @@ type UserCheck struct {
 }
 
 func TestParseCheck(t *testing.T) {
-	user, err := schema.Parse(&UserCheck{}, &sync.Map{}, schema.NamingStrategy{})
+	user, err := schema.Parse(&UserCheck{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse user check, got error %v", err)
 	}
@@ -61,7 +60,7 @@ func TestParseUniqueConstraints(t *testing.T) {
 		Name2 string `gorm:"uniqueIndex"`
 	}
 
-	user, err := schema.Parse(&UserUnique{}, &sync.Map{}, schema.NamingStrategy{})
+	user, err := schema.Parse(&UserUnique{}, &schema.Cache{}, schema.NamingStrategy{})
 	if err != nil {
 		t.Fatalf("failed to parse user unique, got error %v", err)
 	}

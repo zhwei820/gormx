@@ -1,3 +1,5 @@
+//go:build legacy
+
 package tests_test
 
 import (

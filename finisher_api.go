@@ -15,10 +15,10 @@ import (
 	"gorm.io/gorm/utils"
 )
 
-// Create inserts value, returning the inserted data's primary key in value's id
-func (db *DB) Create(value interface{}) (tx *DB) {
+// create inserts value, returning the inserted data's primary key in value's id
+func (db *DB) create(value any) (tx *DB) {
 	if db.CreateBatchSize > 0 {
-		return db.CreateInBatches(value, db.CreateBatchSize)
+		return db.createInBatches(value, db.CreateBatchSize)
 	}
 
 	tx = db.getInstance()
@@ -26,8 +26,8 @@ func (db *DB) Create(value interface{}) (tx *DB) {
 	return tx.callbacks.Create().Execute(tx)
 }
 
-// CreateInBatches inserts value in batches of batchSize
-func (db *DB) CreateInBatches(value interface{}, batchSize int) (tx *DB) {
+// createInBatches inserts value in batches of batchSize
+func (db *DB) createInBatches(value any, batchSize int) (tx *DB) {
 	reflectValue := reflect.Indirect(reflect.ValueOf(value))
 
 	switch reflectValue.Kind() {
@@ -81,8 +81,8 @@ func (db *DB) CreateInBatches(value interface{}, batchSize int) (tx *DB) {
 	return
 }
 
-// Save updates value in database. If value doesn't contain a matching primary key, value is inserted.
-func (db *DB) Save(value interface{}) (tx *DB) {
+// save updates value in database. If value doesn't contain a matching primary key, value is inserted.
+func (db *DB) save(value any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.Dest = value
 
@@ -117,7 +117,7 @@ func (db *DB) Save(value interface{}) (tx *DB) {
 		updateTx := tx.callbacks.Update().Execute(tx.Session(&Session{Initialized: true}))
 
 		if updateTx.Error == nil && updateTx.RowsAffected == 0 && !updateTx.DryRun && !selectedUpdate {
-			return tx.Session(&Session{SkipHooks: true}).Clauses(clause.OnConflict{UpdateAll: true}).Create(value)
+			return tx.Session(&Session{SkipHooks: true}).Clauses(clause.OnConflict{UpdateAll: true}).create(value)
 		}
 
 		return updateTx
@@ -126,9 +126,9 @@ func (db *DB) Save(value interface{}) (tx *DB) {
 	return
 }
 
-// First finds the first record ordered by primary key, matching given conditions conds
-func (db *DB) First(dest interface{}, conds ...interface{}) (tx *DB) {
-	tx = db.Limit(1).Order(clause.OrderByColumn{
+// first finds the first record ordered by primary key, matching given conditions conds
+func (db *DB) first(dest any, conds ...any) (tx *DB) {
+	tx = db.Limit(1).order(clause.OrderByColumn{
 		Column: clause.Column{Table: clause.CurrentTable, Name: clause.PrimaryKey},
 	})
 	if len(conds) > 0 {
@@ -141,8 +141,8 @@ func (db *DB) First(dest interface{}, conds ...interface{}) (tx *DB) {
 	return tx.callbacks.Query().Execute(tx)
 }
 
-// Take finds the first record returned by the database in no specified order, matching given conditions conds
-func (db *DB) Take(dest interface{}, conds ...interface{}) (tx *DB) {
+// take finds the first record returned by the database in no specified order, matching given conditions conds
+func (db *DB) take(dest any, conds ...any) (tx *DB) {
 	tx = db.Limit(1)
 	if len(conds) > 0 {
 		if exprs := tx.Statement.BuildCondition(conds[0], conds[1:]...); len(exprs) > 0 {
@@ -154,9 +154,9 @@ func (db *DB) Take(dest interface{}, conds ...interface{}) (tx *DB) {
 	return tx.callbacks.Query().Execute(tx)
 }
 
-// Last finds the last record ordered by primary key, matching given conditions conds
-func (db *DB) Last(dest interface{}, conds ...interface{}) (tx *DB) {
-	tx = db.Limit(1).Order(clause.OrderByColumn{
+// last finds the last record ordered by primary key, matching given conditions conds
+func (db *DB) last(dest any, conds ...any) (tx *DB) {
+	tx = db.Limit(1).order(clause.OrderByColumn{
 		Column: clause.Column{Table: clause.CurrentTable, Name: clause.PrimaryKey},
 		Desc:   true,
 	})
@@ -170,8 +170,8 @@ func (db *DB) Last(dest interface{}, conds ...interface{}) (tx *DB) {
 	return tx.callbacks.Query().Execute(tx)
 }
 
-// Find finds all records matching given conditions conds
-func (db *DB) Find(dest interface{}, conds ...interface{}) (tx *DB) {
+// find finds all records matching given conditions conds
+func (db *DB) find(dest any, conds ...any) (tx *DB) {
 	tx = db.getInstance()
 	if len(conds) > 0 {
 		if exprs := tx.Statement.BuildCondition(conds[0], conds[1:]...); len(exprs) > 0 {
@@ -182,10 +182,10 @@ func (db *DB) Find(dest interface{}, conds ...interface{}) (tx *DB) {
 	return tx.callbacks.Query().Execute(tx)
 }
 
-// FindInBatches finds all records in batches of batchSize
-func (db *DB) FindInBatches(dest interface{}, batchSize int, fc func(tx *DB, batch int) error) *DB {
+// findInBatches finds all records in batches of batchSize
+func (db *DB) findInBatches(dest any, batchSize int, fc func(tx *DB, batch int) error) *DB {
 	var (
-		tx = db.Order(clause.OrderByColumn{
+		tx = db.order(clause.OrderByColumn{
 			Column: clause.Column{Table: clause.CurrentTable, Name: clause.PrimaryKey},
 		}).Session(&Session{})
 		queryDB      = tx
@@ -206,12 +206,12 @@ func (db *DB) FindInBatches(dest interface{}, batchSize int, fc func(tx *DB, bat
 			}
 
 			// reset to offset to 0 in next batch
-			tx = tx.Offset(-1).Session(&Session{})
+			tx = tx.offset(-1).Session(&Session{})
 		}
 	}
 
 	for {
-		result := queryDB.Limit(batchSize).Find(dest)
+		result := queryDB.Limit(batchSize).find(dest)
 		rowsAffected += result.RowsAffected
 		batch++
 
@@ -255,7 +255,7 @@ func (db *DB) FindInBatches(dest interface{}, batchSize int, fc func(tx *DB, bat
 	return tx
 }
 
-func (db *DB) assignInterfacesToValue(values ...interface{}) {
+func (db *DB) assignInterfacesToValue(values ...any) {
 	for _, value := range values {
 		switch v := value.(type) {
 		case []clause.Expression:
@@ -275,12 +275,12 @@ func (db *DB) assignInterfacesToValue(values ...interface{}) {
 					db.assignInterfacesToValue(andCond.Exprs)
 				}
 			}
-		case clause.Expression, map[string]string, map[interface{}]interface{}, map[string]interface{}:
+		case clause.Expression, map[string]string, map[any]any, map[string]any:
 			if exprs := db.Statement.BuildCondition(value); len(exprs) > 0 {
 				db.assignInterfacesToValue(exprs)
 			}
 		default:
-			if s, err := schema.Parse(value, db.cacheStore, db.NamingStrategy); err == nil {
+			if s, err := schema.Parse(value, &db.cacheStore.schemas, db.NamingStrategy); err == nil {
 				reflectValue := reflect.Indirect(reflect.ValueOf(value))
 				switch reflectValue.Kind() {
 				case reflect.Struct:
@@ -304,24 +304,24 @@ func (db *DB) assignInterfacesToValue(values ...interface{}) {
 	}
 }
 
-// FirstOrInit finds the first matching record, otherwise if not found initializes a new instance with given conds.
+// firstOrInit finds the first matching record, otherwise if not found initializes a new instance with given conds.
 // Each conds must be a struct or map.
 //
-// FirstOrInit never modifies the database. It is often used with Assign and Attrs.
+// firstOrInit never modifies the database. It is often used with Assign and Attrs.
 //
 //	// assign an email if the record is not found
-//	db.Where(User{Name: "non_existing"}).Attrs(User{Email: "fake@fake.org"}).FirstOrInit(&user)
+//	db.Where(User{Name: "non_existing"}).Attrs(User{Email: "fake@fake.org"}).firstOrInit(&user)
 //	// user -> User{Name: "non_existing", Email: "fake@fake.org"}
 //
 //	// assign email regardless of if record is found
-//	db.Where(User{Name: "jinzhu"}).Assign(User{Email: "fake@fake.org"}).FirstOrInit(&user)
+//	db.Where(User{Name: "jinzhu"}).Assign(User{Email: "fake@fake.org"}).firstOrInit(&user)
 //	// user -> User{Name: "jinzhu", Age: 20, Email: "fake@fake.org"}
-func (db *DB) FirstOrInit(dest interface{}, conds ...interface{}) (tx *DB) {
-	queryTx := db.Limit(1).Order(clause.OrderByColumn{
+func (db *DB) firstOrInit(dest any, conds ...any) (tx *DB) {
+	queryTx := db.Limit(1).order(clause.OrderByColumn{
 		Column: clause.Column{Table: clause.CurrentTable, Name: clause.PrimaryKey},
 	})
 
-	if tx = queryTx.Find(dest, conds...); tx.RowsAffected == 0 {
+	if tx = queryTx.find(dest, conds...); tx.RowsAffected == 0 {
 		if c, ok := tx.Statement.Clauses["WHERE"]; ok {
 			if where, ok := c.Expression.(clause.Where); ok {
 				tx.assignInterfacesToValue(where.Exprs)
@@ -341,27 +341,27 @@ func (db *DB) FirstOrInit(dest interface{}, conds ...interface{}) (tx *DB) {
 	return
 }
 
-// FirstOrCreate finds the first matching record, otherwise if not found creates a new instance with given conds.
+// firstOrCreate finds the first matching record, otherwise if not found creates a new instance with given conds.
 // Each conds must be a struct or map.
 //
-// Using FirstOrCreate in conjunction with Assign will result in an update to the database even if the record exists.
+// Using firstOrCreate in conjunction with Assign will result in an update to the database even if the record exists.
 //
 //	// assign an email if the record is not found
-//	result := db.Where(User{Name: "non_existing"}).Attrs(User{Email: "fake@fake.org"}).FirstOrCreate(&user)
+//	result := db.Where(User{Name: "non_existing"}).Attrs(User{Email: "fake@fake.org"}).firstOrCreate(&user)
 //	// user -> User{Name: "non_existing", Email: "fake@fake.org"}
 //	// result.RowsAffected -> 1
 //
 //	// assign email regardless of if record is found
-//	result := db.Where(User{Name: "jinzhu"}).Assign(User{Email: "fake@fake.org"}).FirstOrCreate(&user)
+//	result := db.Where(User{Name: "jinzhu"}).Assign(User{Email: "fake@fake.org"}).firstOrCreate(&user)
 //	// user -> User{Name: "jinzhu", Age: 20, Email: "fake@fake.org"}
 //	// result.RowsAffected -> 1
-func (db *DB) FirstOrCreate(dest interface{}, conds ...interface{}) (tx *DB) {
+func (db *DB) firstOrCreate(dest any, conds ...any) (tx *DB) {
 	tx = db.getInstance()
-	queryTx := db.Session(&Session{}).Limit(1).Order(clause.OrderByColumn{
+	queryTx := db.Session(&Session{}).Limit(1).order(clause.OrderByColumn{
 		Column: clause.Column{Table: clause.CurrentTable, Name: clause.PrimaryKey},
 	})
 
-	result := queryTx.Find(dest, conds...)
+	result := queryTx.find(dest, conds...)
 	if result.Error != nil {
 		tx.Error = result.Error
 		return tx
@@ -384,10 +384,10 @@ func (db *DB) FirstOrCreate(dest interface{}, conds ...interface{}) (tx *DB) {
 			result.assignInterfacesToValue(db.Statement.assigns...)
 		}
 
-		return tx.Create(dest)
+		return tx.create(dest)
 	} else if len(db.Statement.assigns) > 0 {
 		exprs := tx.Statement.BuildCondition(db.Statement.assigns[0], db.Statement.assigns[1:]...)
-		assigns := map[string]interface{}{}
+		assigns := map[string]any{}
 		for i := 0; i < len(exprs); i++ {
 			expr := exprs[i]
 
@@ -403,44 +403,44 @@ func (db *DB) FirstOrCreate(dest interface{}, conds ...interface{}) (tx *DB) {
 			}
 		}
 
-		return tx.Model(dest).Updates(assigns)
+		return tx.model(dest).updates(assigns)
 	}
 
 	return tx
 }
 
-// Update updates column with value using callbacks. Reference: https://gorm.io/docs/update.html#Update-Changed-Fields
-func (db *DB) Update(column string, value interface{}) (tx *DB) {
+// update updates column with value using callbacks. Reference: https://gorm.io/docs/update.html#update-Changed-Fields
+func (db *DB) update(column string, value any) (tx *DB) {
 	tx = db.getInstance()
-	tx.Statement.Dest = map[string]interface{}{column: value}
+	tx.Statement.Dest = map[string]any{column: value}
 	return tx.callbacks.Update().Execute(tx)
 }
 
-// Updates updates attributes using callbacks. values must be a struct or map. Reference: https://gorm.io/docs/update.html#Update-Changed-Fields
-func (db *DB) Updates(values interface{}) (tx *DB) {
+// updates updates attributes using callbacks. values must be a struct or map. Reference: https://gorm.io/docs/update.html#Update-Changed-Fields
+func (db *DB) updates(values any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.Dest = values
 	return tx.callbacks.Update().Execute(tx)
 }
 
-func (db *DB) UpdateColumn(column string, value interface{}) (tx *DB) {
+func (db *DB) updateColumn(column string, value any) (tx *DB) {
 	tx = db.getInstance()
-	tx.Statement.Dest = map[string]interface{}{column: value}
+	tx.Statement.Dest = map[string]any{column: value}
 	tx.Statement.SkipHooks = true
 	return tx.callbacks.Update().Execute(tx)
 }
 
-func (db *DB) UpdateColumns(values interface{}) (tx *DB) {
+func (db *DB) updateColumns(values any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.Dest = values
 	tx.Statement.SkipHooks = true
 	return tx.callbacks.Update().Execute(tx)
 }
 
-// Delete deletes value matching given conditions. If value contains primary key it is included in the conditions. If
-// value includes a deleted_at field, then Delete performs a soft delete instead by setting deleted_at with the current
+// delete deletes value matching given conditions. If value contains primary key it is included in the conditions. If
+// value includes a deleted_at field, then delete performs a soft delete instead by setting deleted_at with the current
 // time if null.
-func (db *DB) Delete(value interface{}, conds ...interface{}) (tx *DB) {
+func (db *DB) delete(value any, conds ...any) (tx *DB) {
 	tx = db.getInstance()
 	if len(conds) > 0 {
 		if exprs := tx.Statement.BuildCondition(conds[0], conds[1:]...); len(exprs) > 0 {
@@ -451,7 +451,7 @@ func (db *DB) Delete(value interface{}, conds ...interface{}) (tx *DB) {
 	return tx.callbacks.Delete().Execute(tx)
 }
 
-func (db *DB) Count(count *int64) (tx *DB) {
+func (db *DB) count(count *int64) (tx *DB) {
 	tx = db.getInstance()
 	if tx.Statement.Model == nil {
 		tx.Statement.Model = tx.Statement.Dest
@@ -484,9 +484,9 @@ func (db *DB) Count(count *int64) (tx *DB) {
 				}
 
 				if tx.Statement.Distinct {
-					expr = clause.Expr{SQL: "COUNT(DISTINCT(?))", Vars: []interface{}{clause.Column{Name: dbName}}}
+					expr = clause.Expr{SQL: "COUNT(DISTINCT(?))", Vars: []any{clause.Column{Name: dbName}}}
 				} else if dbName != "*" {
-					expr = clause.Expr{SQL: "COUNT(?)", Vars: []interface{}{clause.Column{Name: dbName}}}
+					expr = clause.Expr{SQL: "COUNT(?)", Vars: []any{clause.Column{Name: dbName}}}
 				}
 			}
 		}
@@ -534,7 +534,7 @@ func (db *DB) Rows() (*sql.Rows, error) {
 }
 
 // Scan scans selected value to the struct dest
-func (db *DB) Scan(dest interface{}) (tx *DB) {
+func (db *DB) Scan(dest any) (tx *DB) {
 	config := *db.Config
 	currentLogger, newLogger := config.Logger, logger.Recorder.New()
 	config.Logger = newLogger
@@ -564,11 +564,11 @@ func (db *DB) Scan(dest interface{}) (tx *DB) {
 	return
 }
 
-// Pluck queries a single column from a model, returning in the slice dest. E.g.:
+// pluck queries a single column from a model, returning in the slice dest. E.g.:
 //
 //	var ages []int64
-//	db.Model(&users).Pluck("age", &ages)
-func (db *DB) Pluck(column string, dest interface{}) (tx *DB) {
+//	db.Model(&users).pluck("age", &ages)
+func (db *DB) pluck(column string, dest any) (tx *DB) {
 	tx = db.getInstance()
 	if tx.Statement.Model != nil {
 		if tx.Statement.Parse(tx.Statement.Model) == nil {
@@ -589,7 +589,7 @@ func (db *DB) Pluck(column string, dest interface{}) (tx *DB) {
 	return tx.callbacks.Query().Execute(tx)
 }
 
-func (db *DB) ScanRows(rows *sql.Rows, dest interface{}) error {
+func (db *DB) ScanRows(rows *sql.Rows, dest any) error {
 	tx := db.getInstance()
 	if err := tx.Statement.Parse(dest); !errors.Is(err, schema.ErrUnsupportedDataType) {
 		tx.AddError(err)
@@ -781,7 +781,7 @@ func (db *DB) RollbackTo(name string) *DB {
 }
 
 // Exec executes raw sql
-func (db *DB) Exec(sql string, values ...interface{}) (tx *DB) {
+func (db *DB) Exec(sql string, values ...any) (tx *DB) {
 	tx = db.getInstance()
 	tx.Statement.SQL = strings.Builder{}
 

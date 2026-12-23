@@ -10,16 +10,16 @@ import (
 	"gorm.io/gorm/utils"
 )
 
-// Association Mode contains some helper methods to handle relationship things easily.
-type Association struct {
+// assocMode Mode contains some helper methods to handle relationship things easily.
+type assocMode struct {
 	DB           *DB
 	Relationship *schema.Relationship
 	Unscope      bool
 	Error        error
 }
 
-func (db *DB) Association(column string) *Association {
-	association := &Association{DB: db, Unscope: db.Statement.Unscoped}
+func (db *DB) association(column string) *assocMode {
+	association := &assocMode{DB: db, Unscope: db.Statement.Unscoped}
 	table := db.Statement.Table
 
 	if association.Error = db.Statement.Parse(db.Statement.Model); association.Error == nil {
@@ -39,8 +39,8 @@ func (db *DB) Association(column string) *Association {
 	return association
 }
 
-func (association *Association) Unscoped() *Association {
-	return &Association{
+func (association *assocMode) unscoped() *assocMode {
+	return &assocMode{
 		DB:           association.DB,
 		Relationship: association.Relationship,
 		Error:        association.Error,
@@ -48,21 +48,21 @@ func (association *Association) Unscoped() *Association {
 	}
 }
 
-func (association *Association) Find(out interface{}, conds ...interface{}) error {
+func (association *assocMode) find(out any, conds ...any) error {
 	if association.Error == nil {
-		association.Error = association.buildCondition().Find(out, conds...).Error
+		association.Error = association.buildCondition().find(out, conds...).Error
 	}
 	return association.Error
 }
 
-func (association *Association) Append(values ...interface{}) error {
+func (association *assocMode) appendValues(values ...any) error {
 	values = expandValues(values)
 
 	if association.Error == nil {
 		switch association.Relationship.Type {
 		case schema.HasOne, schema.BelongsTo:
 			if len(values) > 0 {
-				association.Error = association.Replace(values...)
+				association.Error = association.replace(values...)
 			}
 		default:
 			association.saveAssociation( /*clear*/ false, values...)
@@ -72,7 +72,7 @@ func (association *Association) Append(values ...interface{}) error {
 	return association.Error
 }
 
-func (association *Association) Replace(values ...interface{}) error {
+func (association *assocMode) replace(values ...any) error {
 	values = expandValues(values)
 
 	if association.Error == nil {
@@ -103,7 +103,7 @@ func (association *Association) Replace(values ...interface{}) error {
 		switch rel.Type {
 		case schema.BelongsTo:
 			if len(values) == 0 {
-				updateMap := map[string]interface{}{}
+				updateMap := map[string]any{}
 				switch reflectValue.Kind() {
 				case reflect.Slice, reflect.Array:
 					for i := 0; i < reflectValue.Len(); i++ {
@@ -117,24 +117,24 @@ func (association *Association) Replace(values ...interface{}) error {
 					updateMap[ref.ForeignKey.DBName] = nil
 				}
 
-				association.Error = association.DB.UpdateColumns(updateMap).Error
+				association.Error = association.DB.updateColumns(updateMap).Error
 			}
 			if association.Unscope && oldBelongsToExpr != nil {
-				association.Error = association.DB.Model(nil).Where(oldBelongsToExpr).Delete(reflect.New(rel.FieldSchema.ModelType).Interface()).Error
+				association.Error = association.DB.model(nil).where(oldBelongsToExpr).delete(reflect.New(rel.FieldSchema.ModelType).Interface()).Error
 			}
 		case schema.HasOne, schema.HasMany:
 			var (
 				primaryFields []*schema.Field
 				foreignKeys   []string
-				updateMap     = map[string]interface{}{}
+				updateMap     = map[string]any{}
 				relValues     = schema.GetRelationsValues(association.DB.Statement.Context, reflectValue, []*schema.Relationship{rel})
 				modelValue    = reflect.New(rel.FieldSchema.ModelType).Interface()
-				tx            = association.DB.Model(modelValue)
+				tx            = association.DB.model(modelValue)
 			)
 
 			if _, rvs := schema.GetIdentityFieldValuesMap(association.DB.Statement.Context, relValues, rel.FieldSchema.PrimaryFields); len(rvs) > 0 {
 				if column, values := schema.ToQueryValues(rel.FieldSchema.Table, rel.FieldSchema.PrimaryFieldDBNames, rvs); len(values) > 0 {
-					tx.Not(clause.IN{Column: column, Values: values})
+					tx.not(clause.IN{Column: column, Values: values})
 				}
 			}
 
@@ -144,16 +144,16 @@ func (association *Association) Replace(values ...interface{}) error {
 					foreignKeys = append(foreignKeys, ref.ForeignKey.DBName)
 					updateMap[ref.ForeignKey.DBName] = nil
 				} else if ref.PrimaryValue != "" {
-					tx.Where(clause.Eq{Column: ref.ForeignKey.DBName, Value: ref.PrimaryValue})
+					tx.where(clause.Eq{Column: ref.ForeignKey.DBName, Value: ref.PrimaryValue})
 				}
 			}
 
 			if _, pvs := schema.GetIdentityFieldValuesMap(association.DB.Statement.Context, reflectValue, primaryFields); len(pvs) > 0 {
 				column, values := schema.ToQueryValues(rel.FieldSchema.Table, foreignKeys, pvs)
 				if association.Unscope {
-					association.Error = tx.Where(clause.IN{Column: column, Values: values}).Delete(modelValue).Error
+					association.Error = tx.where(clause.IN{Column: column, Values: values}).delete(modelValue).Error
 				} else {
-					association.Error = tx.Where(clause.IN{Column: column, Values: values}).UpdateColumns(updateMap).Error
+					association.Error = tx.where(clause.IN{Column: column, Values: values}).updateColumns(updateMap).Error
 				}
 			}
 		case schema.Many2Many:
@@ -161,7 +161,7 @@ func (association *Association) Replace(values ...interface{}) error {
 				primaryFields, relPrimaryFields     []*schema.Field
 				joinPrimaryKeys, joinRelPrimaryKeys []string
 				modelValue                          = reflect.New(rel.JoinTable.ModelType).Interface()
-				tx                                  = association.DB.Model(modelValue)
+				tx                                  = association.DB.model(modelValue)
 			)
 
 			for _, ref := range rel.References {
@@ -180,23 +180,23 @@ func (association *Association) Replace(values ...interface{}) error {
 
 			_, pvs := schema.GetIdentityFieldValuesMap(association.DB.Statement.Context, reflectValue, primaryFields)
 			if column, values := schema.ToQueryValues(rel.JoinTable.Table, joinPrimaryKeys, pvs); len(values) > 0 {
-				tx.Where(clause.IN{Column: column, Values: values})
+				tx.where(clause.IN{Column: column, Values: values})
 			} else {
 				return ErrPrimaryKeyRequired
 			}
 
 			_, rvs := schema.GetIdentityFieldValuesMapFromValues(association.DB.Statement.Context, values, relPrimaryFields)
 			if relColumn, relValues := schema.ToQueryValues(rel.JoinTable.Table, joinRelPrimaryKeys, rvs); len(relValues) > 0 {
-				tx.Where(clause.Not(clause.IN{Column: relColumn, Values: relValues}))
+				tx.where(clause.Not(clause.IN{Column: relColumn, Values: relValues}))
 			}
 
-			association.Error = tx.Delete(modelValue).Error
+			association.Error = tx.delete(modelValue).Error
 		}
 	}
 	return association.Error
 }
 
-func (association *Association) Delete(values ...interface{}) error {
+func (association *assocMode) delete(values ...any) error {
 	values = expandValues(values)
 
 	if association.Error == nil {
@@ -205,7 +205,7 @@ func (association *Association) Delete(values ...interface{}) error {
 			rel           = association.Relationship
 			primaryFields []*schema.Field
 			foreignKeys   []string
-			updateAttrs   = map[string]interface{}{}
+			updateAttrs   = map[string]any{}
 			conds         []clause.Expression
 		)
 
@@ -222,7 +222,7 @@ func (association *Association) Delete(values ...interface{}) error {
 		switch rel.Type {
 		case schema.BelongsTo:
 			associationDB := association.DB.Session(&Session{})
-			tx := associationDB.Model(reflect.New(rel.Schema.ModelType).Interface())
+			tx := associationDB.model(reflect.New(rel.Schema.ModelType).Interface())
 
 			_, pvs := schema.GetIdentityFieldValuesMap(association.DB.Statement.Context, reflectValue, rel.Schema.PrimaryFields)
 			if pcolumn, pvalues := schema.ToQueryValues(rel.Schema.Table, rel.Schema.PrimaryFieldDBNames, pvs); len(pvalues) > 0 {
@@ -235,7 +235,7 @@ func (association *Association) Delete(values ...interface{}) error {
 			relColumn, relValues := schema.ToQueryValues(rel.Schema.Table, foreignKeys, rvs)
 			conds = append(conds, clause.IN{Column: relColumn, Values: relValues})
 
-			association.Error = tx.Clauses(conds...).UpdateColumns(updateAttrs).Error
+			association.Error = tx.Clauses(conds...).updateColumns(updateAttrs).Error
 			if association.Unscope {
 				var foreignFields []*schema.Field
 				for _, ref := range rel.References {
@@ -245,12 +245,12 @@ func (association *Association) Delete(values ...interface{}) error {
 				}
 				if _, fvs := schema.GetIdentityFieldValuesMap(association.DB.Statement.Context, reflectValue, foreignFields); len(fvs) > 0 {
 					column, values := schema.ToQueryValues(rel.FieldSchema.Table, rel.FieldSchema.PrimaryFieldDBNames, fvs)
-					association.Error = associationDB.Model(nil).Where(clause.IN{Column: column, Values: values}).Delete(reflect.New(rel.FieldSchema.ModelType).Interface()).Error
+					association.Error = associationDB.model(nil).where(clause.IN{Column: column, Values: values}).delete(reflect.New(rel.FieldSchema.ModelType).Interface()).Error
 				}
 			}
 		case schema.HasOne, schema.HasMany:
 			model := reflect.New(rel.FieldSchema.ModelType).Interface()
-			tx := association.DB.Model(model)
+			tx := association.DB.model(model)
 
 			_, pvs := schema.GetIdentityFieldValuesMap(association.DB.Statement.Context, reflectValue, primaryFields)
 			if pcolumn, pvalues := schema.ToQueryValues(rel.FieldSchema.Table, foreignKeys, pvs); len(pvalues) > 0 {
@@ -264,9 +264,9 @@ func (association *Association) Delete(values ...interface{}) error {
 			conds = append(conds, clause.IN{Column: relColumn, Values: relValues})
 
 			if association.Unscope {
-				association.Error = tx.Clauses(conds...).Delete(model).Error
+				association.Error = tx.Clauses(conds...).delete(model).Error
 			} else {
-				association.Error = tx.Clauses(conds...).UpdateColumns(updateAttrs).Error
+				association.Error = tx.Clauses(conds...).updateColumns(updateAttrs).Error
 			}
 		case schema.Many2Many:
 			var (
@@ -300,7 +300,7 @@ func (association *Association) Delete(values ...interface{}) error {
 			relColumn, relValues := schema.ToQueryValues(rel.JoinTable.Table, joinRelPrimaryKeys, rvs)
 			conds = append(conds, clause.IN{Column: relColumn, Values: relValues})
 
-			association.Error = association.DB.Where(clause.Where{Exprs: conds}).Model(nil).Delete(joinValue).Error
+			association.Error = association.DB.where(clause.Where{Exprs: conds}).model(nil).delete(joinValue).Error
 		}
 
 		if association.Error == nil {
@@ -310,7 +310,7 @@ func (association *Association) Delete(values ...interface{}) error {
 			cleanUpDeletedRelations := func(data reflect.Value) {
 				if _, zero := rel.Field.ValueOf(association.DB.Statement.Context, data); !zero {
 					fieldValue := reflect.Indirect(rel.Field.ReflectValueOf(association.DB.Statement.Context, data))
-					primaryValues := make([]interface{}, len(rel.FieldSchema.PrimaryFields))
+					primaryValues := make([]any, len(rel.FieldSchema.PrimaryFields))
 
 					switch fieldValue.Kind() {
 					case reflect.Slice, reflect.Array:
@@ -364,13 +364,13 @@ func (association *Association) Delete(values ...interface{}) error {
 	return association.Error
 }
 
-func (association *Association) Clear() error {
-	return association.Replace()
+func (association *assocMode) clear() error {
+	return association.replace()
 }
 
-func (association *Association) Count() (count int64) {
+func (association *assocMode) count() (count int64) {
 	if association.Error == nil {
-		association.Error = association.buildCondition().Count(&count).Error
+		association.Error = association.buildCondition().count(&count).Error
 	}
 	return
 }
@@ -381,7 +381,7 @@ type assignBack struct {
 	Dest   reflect.Value
 }
 
-func (association *Association) saveAssociation(clear bool, values ...interface{}) {
+func (association *assocMode) saveAssociation(clear bool, values ...any) {
 	var (
 		reflectValue = association.DB.Statement.ReflectValue
 		assignBacks  []assignBack // assign association values back to arguments after save
@@ -451,11 +451,11 @@ func (association *Association) saveAssociation(clear bool, values ...interface{
 					}
 					association.Error = association.DB.Session(&Session{
 						NewDB: true,
-					}).Model(child.Interface()).Create(mapv.Interface()).Error
+					}).model(child.Interface()).create(mapv.Interface()).Error
 				case schema.Many2Many:
 					association.Error = association.DB.Session(&Session{
 						NewDB: true,
-					}).Model(child.Interface()).Create(mapv.Interface()).Error
+					}).model(child.Interface()).create(mapv.Interface()).Error
 
 					for _, key := range mapv.MapKeys() {
 						k := strings.ToLower(key.String())
@@ -521,12 +521,12 @@ func (association *Association) saveAssociation(clear bool, values ...interface{
 		}
 	}
 
-	associationDB := association.DB.Session(&Session{}).Model(nil)
+	associationDB := association.DB.Session(&Session{}).model(nil)
 	if !association.DB.FullSaveAssociations {
-		associationDB.Select(selectedSaveColumns)
+		associationDB.selectFields(selectedSaveColumns)
 	}
 	if len(omitColumns) > 0 {
-		associationDB.Omit(omitColumns...)
+		associationDB.omit(omitColumns...)
 	}
 	associationDB = associationDB.Session(&Session{})
 
@@ -566,7 +566,7 @@ func (association *Association) saveAssociation(clear bool, values ...interface{
 			}
 
 			// TODO support save slice data, sql with case?
-			association.Error = associationDB.Updates(reflectValue.Index(i).Addr().Interface()).Error
+			association.Error = associationDB.updates(reflectValue.Index(i).Addr().Interface()).Error
 		}
 	case reflect.Struct:
 		// clear old data
@@ -591,7 +591,7 @@ func (association *Association) saveAssociation(clear bool, values ...interface{
 		}
 
 		if len(values) > 0 {
-			association.Error = associationDB.Updates(reflectValue.Addr().Interface()).Error
+			association.Error = associationDB.updates(reflectValue.Addr().Interface()).Error
 		}
 	}
 
@@ -605,11 +605,11 @@ func (association *Association) saveAssociation(clear bool, values ...interface{
 	}
 }
 
-func (association *Association) buildCondition() *DB {
+func (association *assocMode) buildCondition() *DB {
 	var (
 		queryConds = association.Relationship.ToQueryConditions(association.DB.Statement.Context, association.DB.Statement.ReflectValue)
 		modelValue = reflect.New(association.Relationship.FieldSchema.ModelType).Interface()
-		tx         = association.DB.Model(modelValue)
+		tx         = association.DB.model(modelValue)
 	)
 
 	if association.Relationship.JoinTable != nil {

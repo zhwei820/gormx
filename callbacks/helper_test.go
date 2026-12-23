@@ -41,47 +41,47 @@ func TestLoadOrStoreVisitMap(t *testing.T) {
 func TestConvertMapToValuesForCreate(t *testing.T) {
 	testCase := []struct {
 		name   string
-		input  map[string]interface{}
+		input  map[string]any
 		expect clause.Values
 	}{
 		{
 			name: "Test convert string value",
-			input: map[string]interface{}{
+			input: map[string]any{
 				"name": "my name",
 			},
 			expect: clause.Values{
 				Columns: []clause.Column{{Name: "name"}},
-				Values:  [][]interface{}{{"my name"}},
+				Values:  [][]any{{"my name"}},
 			},
 		},
 		{
 			name: "Test convert int value",
-			input: map[string]interface{}{
+			input: map[string]any{
 				"age": 18,
 			},
 			expect: clause.Values{
 				Columns: []clause.Column{{Name: "age"}},
-				Values:  [][]interface{}{{18}},
+				Values:  [][]any{{18}},
 			},
 		},
 		{
 			name: "Test convert float value",
-			input: map[string]interface{}{
+			input: map[string]any{
 				"score": 99.5,
 			},
 			expect: clause.Values{
 				Columns: []clause.Column{{Name: "score"}},
-				Values:  [][]interface{}{{99.5}},
+				Values:  [][]any{{99.5}},
 			},
 		},
 		{
 			name: "Test convert bool value",
-			input: map[string]interface{}{
+			input: map[string]any{
 				"active": true,
 			},
 			expect: clause.Values{
 				Columns: []clause.Column{{Name: "active"}},
-				Values:  [][]interface{}{{true}},
+				Values:  [][]any{{true}},
 			},
 		},
 	}
@@ -99,47 +99,47 @@ func TestConvertMapToValuesForCreate(t *testing.T) {
 func TestConvertSliceOfMapToValuesForCreate(t *testing.T) {
 	testCase := []struct {
 		name   string
-		input  []map[string]interface{}
+		input  []map[string]any
 		expect clause.Values
 	}{
 		{
 			name: "Test convert slice of string value",
-			input: []map[string]interface{}{
+			input: []map[string]any{
 				{"name": "my name"},
 			},
 			expect: clause.Values{
 				Columns: []clause.Column{{Name: "name"}},
-				Values:  [][]interface{}{{"my name"}},
+				Values:  [][]any{{"my name"}},
 			},
 		},
 		{
 			name: "Test convert slice of int value",
-			input: []map[string]interface{}{
+			input: []map[string]any{
 				{"age": 18},
 			},
 			expect: clause.Values{
 				Columns: []clause.Column{{Name: "age"}},
-				Values:  [][]interface{}{{18}},
+				Values:  [][]any{{18}},
 			},
 		},
 		{
 			name: "Test convert slice of float value",
-			input: []map[string]interface{}{
+			input: []map[string]any{
 				{"score": 99.5},
 			},
 			expect: clause.Values{
 				Columns: []clause.Column{{Name: "score"}},
-				Values:  [][]interface{}{{99.5}},
+				Values:  [][]any{{99.5}},
 			},
 		},
 		{
 			name: "Test convert slice of bool value",
-			input: []map[string]interface{}{
+			input: []map[string]any{
 				{"active": true},
 			},
 			expect: clause.Values{
 				Columns: []clause.Column{{Name: "active"}},
-				Values:  [][]interface{}{{true}},
+				Values:  [][]any{{true}},
 			},
 		},
 	}

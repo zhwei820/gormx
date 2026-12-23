@@ -9,17 +9,11 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Compile-time assertions that types implement clause.Assigner
-var (
-	_ clause.Assigner = clause.Assignment{}
-	_ clause.Assigner = clause.Set{}
-)
-
 func TestSet(t *testing.T) {
 	results := []struct {
 		Clauses []clause.Interface
 		Result  string
-		Vars    []interface{}
+		Vars    []any
 	}{
 		{
 			[]clause.Interface{
@@ -27,7 +21,7 @@ func TestSet(t *testing.T) {
 				clause.Set([]clause.Assignment{{clause.PrimaryColumn, 1}}),
 			},
 			"UPDATE `users` SET `users`.`id`=?",
-			[]interface{}{1},
+			[]any{1},
 		},
 		{
 			[]clause.Interface{
@@ -36,7 +30,7 @@ func TestSet(t *testing.T) {
 				clause.Set([]clause.Assignment{{clause.Column{Name: "name"}, "jinzhu"}}),
 			},
 			"UPDATE `users` SET `name`=?",
-			[]interface{}{"jinzhu"},
+			[]any{"jinzhu"},
 		},
 	}
 
@@ -48,7 +42,7 @@ func TestSet(t *testing.T) {
 }
 
 func TestAssignments(t *testing.T) {
-	set := clause.Assignments(map[string]interface{}{
+	set := clause.Assignments(map[string]any{
 		"name": "jinzhu",
 		"age":  18,
 	})

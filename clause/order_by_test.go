@@ -11,7 +11,7 @@ func TestOrderBy(t *testing.T) {
 	results := []struct {
 		Clauses []clause.Interface
 		Result  string
-		Vars    []interface{}
+		Vars    []any
 	}{
 		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.OrderBy{
@@ -42,11 +42,11 @@ func TestOrderBy(t *testing.T) {
 		{
 			[]clause.Interface{
 				clause.Select{}, clause.From{}, clause.OrderBy{
-					Expression: clause.Expr{SQL: "FIELD(id, ?)", Vars: []interface{}{[]int{1, 2, 3}}, WithoutParentheses: true},
+					Expression: clause.Expr{SQL: "FIELD(id, ?)", Vars: []any{[]int{1, 2, 3}}, WithoutParentheses: true},
 				},
 			},
 			"SELECT * FROM `users` ORDER BY FIELD(id, ?,?,?)",
-			[]interface{}{1, 2, 3},
+			[]any{1, 2, 3},
 		},
 	}
 

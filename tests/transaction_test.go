@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	. "gorm.io/gorm/utils/tests"
 )
 
@@ -14,21 +15,21 @@ func TestTransaction(t *testing.T) {
 	tx := DB.Begin()
 	user := *GetUser("transaction", Config{})
 
-	if err := tx.Save(&user).Error; err != nil {
+	if err := gorm.G[User](tx).Save(context.Background(), &user); err != nil {
 		t.Fatalf("No error should raise, but got %v", err)
 	}
 
-	if err := tx.First(&User{}, "name = ?", "transaction").Error; err != nil {
+	if err := txFirstUserByName(tx, "transaction"); err != nil {
 		t.Fatalf("Should find saved record, but got %v", err)
 	}
 
 	user1 := *GetUser("transaction1-1", Config{})
 
-	if err := tx.Save(&user1).Error; err != nil {
+	if err := gorm.G[User](tx).Save(context.Background(), &user1); err != nil {
 		t.Fatalf("No error should raise, but got %v", err)
 	}
 
-	if err := tx.First(&User{}, "name = ?", user1.Name).Error; err != nil {
+	if err := txFirstUserByName(tx, user1.Name); err != nil {
 		t.Fatalf("Should find saved record, but got %v", err)
 	}
 
@@ -38,24 +39,24 @@ func TestTransaction(t *testing.T) {
 
 	tx.Rollback()
 
-	if err := DB.First(&User{}, "name = ?", "transaction").Error; err == nil {
+	if err := txFirstUserByName(DB, "transaction"); err == nil {
 		t.Fatalf("Should not find record after rollback, but got %v", err)
 	}
 
-	txDB := DB.Where("fake_name = ?", "fake_name")
+	txDB := DB.Clauses(clause.Where{Exprs: []clause.Expression{clause.Eq{Column: "fake_name", Value: "fake_name"}}})
 	tx2 := txDB.Session(&gorm.Session{NewDB: true}).Begin()
 	user2 := *GetUser("transaction-2", Config{})
-	if err := tx2.Save(&user2).Error; err != nil {
+	if err := gorm.G[User](tx2).Save(context.Background(), &user2); err != nil {
 		t.Fatalf("No error should raise, but got %v", err)
 	}
 
-	if err := tx2.First(&User{}, "name = ?", "transaction-2").Error; err != nil {
+	if err := txFirstUserByName(tx2, "transaction-2"); err != nil {
 		t.Fatalf("Should find saved record, but got %v", err)
 	}
 
 	tx2.Commit()
 
-	if err := DB.First(&User{}, "name = ?", "transaction-2").Error; err != nil {
+	if err := txFirstUserByName(DB, "transaction-2"); err != nil {
 		t.Fatalf("Should be able to find committed record, but got %v", err)
 	}
 
@@ -65,7 +66,7 @@ func TestTransaction(t *testing.T) {
 		if err := tx3.Transaction(func(tx4 *gorm.DB) error {
 			// nested transaction
 			return tx4.Transaction(func(tx5 *gorm.DB) error {
-				return tx5.First(&User{}, "name = ?", "transaction-2").Error
+				return txFirstUserByName(tx5, "transaction-2")
 			})
 		}); err != nil {
 			t.Fatalf("prepare statement and nested transaction coexist: %v", err)
@@ -79,11 +80,10 @@ func TestCancelTransaction(t *testing.T) {
 	cancelFunc()
 
 	user := *GetUser("cancel_transaction", Config{})
-	DB.Create(&user)
+	gorm.G[User](DB).Create(context.Background(), &user)
 
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var result User
-		tx.First(&result, user.ID)
+		gorm.G[User](tx).Where(gorm.PK[User](user.ID)).First(ctx)
 		return nil
 	})
 
@@ -105,11 +105,11 @@ func TestTransactionWithBlock(t *testing.T) {
 	// rollback
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		user := *GetUser("transaction-block", Config{})
-		if err := tx.Save(&user).Error; err != nil {
+		if err := gorm.G[User](tx).Save(context.Background(), &user); err != nil {
 			t.Fatalf("No error should raise")
 		}
 
-		if err := tx.First(&User{}, "name = ?", user.Name).Error; err != nil {
+		if err := txFirstUserByName(tx, user.Name); err != nil {
 			t.Fatalf("Should find saved record")
 		}
 
@@ -120,24 +120,24 @@ func TestTransactionWithBlock(t *testing.T) {
 		t.Fatalf("Transaction return error will equal the block returns error")
 	}
 
-	if err := DB.First(&User{}, "name = ?", "transaction-block").Error; err == nil {
+	if err := txFirstUserByName(DB, "transaction-block"); err == nil {
 		t.Fatalf("Should not find record after rollback")
 	}
 
 	// commit
 	DB.Transaction(func(tx *gorm.DB) error {
 		user := *GetUser("transaction-block-2", Config{})
-		if err := tx.Save(&user).Error; err != nil {
+		if err := gorm.G[User](tx).Save(context.Background(), &user); err != nil {
 			t.Fatalf("No error should raise")
 		}
 
-		if err := tx.First(&User{}, "name = ?", user.Name).Error; err != nil {
+		if err := txFirstUserByName(tx, user.Name); err != nil {
 			t.Fatalf("Should find saved record")
 		}
 		return nil
 	})
 
-	if err := DB.First(&User{}, "name = ?", "transaction-block-2").Error; err != nil {
+	if err := txFirstUserByName(DB, "transaction-block-2"); err != nil {
 		t.Fatalf("Should be able to find committed record")
 	}
 
@@ -145,11 +145,11 @@ func TestTransactionWithBlock(t *testing.T) {
 	assertPanic(func() {
 		DB.Transaction(func(tx *gorm.DB) error {
 			user := *GetUser("transaction-block-3", Config{})
-			if err := tx.Save(&user).Error; err != nil {
+			if err := gorm.G[User](tx).Save(context.Background(), &user); err != nil {
 				t.Fatalf("No error should raise")
 			}
 
-			if err := tx.First(&User{}, "name = ?", user.Name).Error; err != nil {
+			if err := txFirstUserByName(tx, user.Name); err != nil {
 				t.Fatalf("Should find saved record")
 			}
 
@@ -157,7 +157,7 @@ func TestTransactionWithBlock(t *testing.T) {
 		})
 	})
 
-	if err := DB.First(&User{}, "name = ?", "transaction-block-3").Error; err == nil {
+	if err := txFirstUserByName(DB, "transaction-block-3"); err == nil {
 		t.Fatalf("Should not find record after panic rollback")
 	}
 }
@@ -165,7 +165,7 @@ func TestTransactionWithBlock(t *testing.T) {
 func TestTransactionRaiseErrorOnRollbackAfterCommit(t *testing.T) {
 	tx := DB.Begin()
 	user := User{Name: "transaction"}
-	if err := tx.Save(&user).Error; err != nil {
+	if err := gorm.G[User](tx).Save(context.Background(), &user); err != nil {
 		t.Fatalf("No error should raise")
 	}
 
@@ -182,9 +182,9 @@ func TestTransactionWithSavePoint(t *testing.T) {
 	tx := DB.Begin()
 
 	user := *GetUser("transaction-save-point", Config{})
-	tx.Create(&user)
+	gorm.G[User](tx).Create(context.Background(), &user)
 
-	if err := tx.First(&User{}, "name = ?", user.Name).Error; err != nil {
+	if err := txFirstUserByName(tx, user.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 
@@ -193,9 +193,9 @@ func TestTransactionWithSavePoint(t *testing.T) {
 	}
 
 	user1 := *GetUser("transaction-save-point-1", Config{})
-	tx.Create(&user1)
+	gorm.G[User](tx).Create(context.Background(), &user1)
 
-	if err := tx.First(&User{}, "name = ?", user1.Name).Error; err != nil {
+	if err := txFirstUserByName(tx, user1.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 
@@ -203,7 +203,7 @@ func TestTransactionWithSavePoint(t *testing.T) {
 		t.Fatalf("Failed to save point, got error %v", err)
 	}
 
-	if err := tx.First(&User{}, "name = ?", user1.Name).Error; err == nil {
+	if err := txFirstUserByName(tx, user1.Name); err == nil {
 		t.Fatalf("Should not find rollbacked record")
 	}
 
@@ -212,9 +212,9 @@ func TestTransactionWithSavePoint(t *testing.T) {
 	}
 
 	user2 := *GetUser("transaction-save-point-2", Config{})
-	tx.Create(&user2)
+	gorm.G[User](tx).Create(context.Background(), &user2)
 
-	if err := tx.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+	if err := txFirstUserByName(tx, user2.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 
@@ -222,15 +222,15 @@ func TestTransactionWithSavePoint(t *testing.T) {
 		t.Fatalf("Failed to commit, got error %v", err)
 	}
 
-	if err := DB.First(&User{}, "name = ?", user.Name).Error; err != nil {
+	if err := txFirstUserByName(DB, user.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 
-	if err := DB.First(&User{}, "name = ?", user1.Name).Error; err == nil {
+	if err := txFirstUserByName(DB, user1.Name); err == nil {
 		t.Fatalf("Should not find rollbacked record")
 	}
 
-	if err := DB.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+	if err := txFirstUserByName(DB, user2.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 }
@@ -243,16 +243,16 @@ func TestNestedTransactionWithBlock(t *testing.T) {
 	)
 
 	if err := DB.Transaction(func(tx *gorm.DB) error {
-		tx.Create(&user)
+		gorm.G[User](tx).Create(context.Background(), &user)
 
-		if err := tx.First(&User{}, "name = ?", user.Name).Error; err != nil {
+		if err := txFirstUserByName(tx, user.Name); err != nil {
 			t.Fatalf("Should find saved record")
 		}
 
 		if err := tx.Transaction(func(tx1 *gorm.DB) error {
-			tx1.Create(&user1)
+			gorm.G[User](tx1).Create(context.Background(), &user1)
 
-			if err := tx1.First(&User{}, "name = ?", user1.Name).Error; err != nil {
+			if err := txFirstUserByName(tx1, user1.Name); err != nil {
 				t.Fatalf("Should find saved record")
 			}
 
@@ -261,14 +261,14 @@ func TestNestedTransactionWithBlock(t *testing.T) {
 			t.Fatalf("nested transaction should returns error")
 		}
 
-		if err := tx.First(&User{}, "name = ?", user1.Name).Error; err == nil {
+		if err := txFirstUserByName(tx, user1.Name); err == nil {
 			t.Fatalf("Should not find rollbacked record")
 		}
 
 		if err := tx.Transaction(func(tx2 *gorm.DB) error {
-			tx2.Create(&user2)
+			gorm.G[User](tx2).Create(context.Background(), &user2)
 
-			if err := tx2.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+			if err := txFirstUserByName(tx2, user2.Name); err != nil {
 				t.Fatalf("Should find saved record")
 			}
 
@@ -277,7 +277,7 @@ func TestNestedTransactionWithBlock(t *testing.T) {
 			t.Fatalf("nested transaction returns error: %v", err)
 		}
 
-		if err := tx.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+		if err := txFirstUserByName(tx, user2.Name); err != nil {
 			t.Fatalf("Should find saved record")
 		}
 		return nil
@@ -285,15 +285,15 @@ func TestNestedTransactionWithBlock(t *testing.T) {
 		t.Fatalf("no error should return, but got %v", err)
 	}
 
-	if err := DB.First(&User{}, "name = ?", user.Name).Error; err != nil {
+	if err := txFirstUserByName(DB, user.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 
-	if err := DB.First(&User{}, "name = ?", user1.Name).Error; err == nil {
+	if err := txFirstUserByName(DB, user1.Name); err == nil {
 		t.Fatalf("Should not find rollbacked record")
 	}
 
-	if err := DB.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+	if err := txFirstUserByName(DB, user2.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 }
@@ -311,23 +311,23 @@ func TestDeeplyNestedTransactionWithBlockAndWrappedCallback(t *testing.T) {
 	)
 
 	if err := transaction(context.Background(), DB, func(ctx context.Context, tx *gorm.DB) error {
-		tx.Create(&user)
+		gorm.G[User](tx).Create(context.Background(), &user)
 
-		if err := tx.First(&User{}, "name = ?", user.Name).Error; err != nil {
+		if err := txFirstUserByName(tx, user.Name); err != nil {
 			t.Fatalf("Should find saved record")
 		}
 
 		if err := transaction(ctx, tx, func(ctx context.Context, tx1 *gorm.DB) error {
-			tx1.Create(&user1)
+			gorm.G[User](tx1).Create(context.Background(), &user1)
 
-			if err := tx1.First(&User{}, "name = ?", user1.Name).Error; err != nil {
+			if err := txFirstUserByName(tx1, user1.Name); err != nil {
 				t.Fatalf("Should find saved record")
 			}
 
 			if err := transaction(ctx, tx1, func(ctx context.Context, tx2 *gorm.DB) error {
-				tx2.Create(&user2)
+				gorm.G[User](tx2).Create(context.Background(), &user2)
 
-				if err := tx2.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+				if err := txFirstUserByName(tx2, user2.Name); err != nil {
 					t.Fatalf("Should find saved record")
 				}
 
@@ -341,11 +341,11 @@ func TestDeeplyNestedTransactionWithBlockAndWrappedCallback(t *testing.T) {
 			t.Fatalf("nested transaction should returns error")
 		}
 
-		if err := tx.First(&User{}, "name = ?", user1.Name).Error; err == nil {
+		if err := txFirstUserByName(tx, user1.Name); err == nil {
 			t.Fatalf("Should not find rollbacked record")
 		}
 
-		if err := tx.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+		if err := txFirstUserByName(tx, user2.Name); err != nil {
 			t.Fatalf("Should find saved record")
 		}
 		return nil
@@ -353,15 +353,15 @@ func TestDeeplyNestedTransactionWithBlockAndWrappedCallback(t *testing.T) {
 		t.Fatalf("no error should return, but got %v", err)
 	}
 
-	if err := DB.First(&User{}, "name = ?", user.Name).Error; err != nil {
+	if err := txFirstUserByName(DB, user.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 
-	if err := DB.First(&User{}, "name = ?", user1.Name).Error; err == nil {
+	if err := txFirstUserByName(DB, user1.Name); err == nil {
 		t.Fatalf("Should not find rollbacked parent record")
 	}
 
-	if err := DB.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+	if err := txFirstUserByName(DB, user2.Name); err != nil {
 		t.Fatalf("Should not find rollbacked nested record")
 	}
 }
@@ -374,16 +374,16 @@ func TestDisabledNestedTransaction(t *testing.T) {
 	)
 
 	if err := DB.Session(&gorm.Session{DisableNestedTransaction: true}).Transaction(func(tx *gorm.DB) error {
-		tx.Create(&user)
+		gorm.G[User](tx).Create(context.Background(), &user)
 
-		if err := tx.First(&User{}, "name = ?", user.Name).Error; err != nil {
+		if err := txFirstUserByName(tx, user.Name); err != nil {
 			t.Fatalf("Should find saved record")
 		}
 
 		if err := tx.Transaction(func(tx1 *gorm.DB) error {
-			tx1.Create(&user1)
+			gorm.G[User](tx1).Create(context.Background(), &user1)
 
-			if err := tx1.First(&User{}, "name = ?", user1.Name).Error; err != nil {
+			if err := txFirstUserByName(tx1, user1.Name); err != nil {
 				t.Fatalf("Should find saved record")
 			}
 
@@ -392,14 +392,14 @@ func TestDisabledNestedTransaction(t *testing.T) {
 			t.Fatalf("nested transaction should returns error")
 		}
 
-		if err := tx.First(&User{}, "name = ?", user1.Name).Error; err != nil {
+		if err := txFirstUserByName(tx, user1.Name); err != nil {
 			t.Fatalf("Should not rollback record if disabled nested transaction support")
 		}
 
 		if err := tx.Transaction(func(tx2 *gorm.DB) error {
-			tx2.Create(&user2)
+			gorm.G[User](tx2).Create(context.Background(), &user2)
 
-			if err := tx2.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+			if err := txFirstUserByName(tx2, user2.Name); err != nil {
 				t.Fatalf("Should find saved record")
 			}
 
@@ -408,7 +408,7 @@ func TestDisabledNestedTransaction(t *testing.T) {
 			t.Fatalf("nested transaction returns error: %v", err)
 		}
 
-		if err := tx.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+		if err := txFirstUserByName(tx, user2.Name); err != nil {
 			t.Fatalf("Should find saved record")
 		}
 		return nil
@@ -416,15 +416,15 @@ func TestDisabledNestedTransaction(t *testing.T) {
 		t.Fatalf("no error should return, but got %v", err)
 	}
 
-	if err := DB.First(&User{}, "name = ?", user.Name).Error; err != nil {
+	if err := txFirstUserByName(DB, user.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 
-	if err := DB.First(&User{}, "name = ?", user1.Name).Error; err != nil {
+	if err := txFirstUserByName(DB, user1.Name); err != nil {
 		t.Fatalf("Should not rollback record if disabled nested transaction support")
 	}
 
-	if err := DB.First(&User{}, "name = ?", user2.Name).Error; err != nil {
+	if err := txFirstUserByName(DB, user2.Name); err != nil {
 		t.Fatalf("Should find saved record")
 	}
 }
@@ -451,12 +451,13 @@ func TestTransactionOnClosedConn(t *testing.T) {
 }
 
 func TestTransactionWithHooks(t *testing.T) {
+	ctx := context.Background()
 	user := GetUser("tTestTransactionWithHooks", Config{Account: true})
-	DB.Create(&user)
+	gorm.G[User](DB).Create(ctx, user)
 
 	var err error
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		return tx.Model(&User{}).Limit(1).Transaction(func(tx2 *gorm.DB) error {
+		return tx.Table("users").Limit(1).Transaction(func(tx2 *gorm.DB) error {
 			return tx2.Scan(&User{}).Error
 		})
 	})
@@ -467,10 +468,14 @@ func TestTransactionWithHooks(t *testing.T) {
 	// method with hooks
 	err = DB.Transaction(func(tx1 *gorm.DB) error {
 		// callMethod do
-		tx2 := tx1.Find(&User{}).Session(&gorm.Session{NewDB: true})
+		if _, err := gorm.G[User](tx1).Find(ctx); err != nil {
+			return err
+		}
+		tx2 := tx1.Session(&gorm.Session{NewDB: true})
 		// trx in hooks
 		return tx2.Transaction(func(tx3 *gorm.DB) error {
-			return tx3.Where("user_id", user.ID).Delete(&Account{}).Error
+			_, err := gorm.G[Account](tx3).WhereRaw("user_id = ?", user.ID).Delete(ctx)
+			return err
 		})
 	})
 	if err != nil {
@@ -486,7 +491,12 @@ func TestTransactionWithDefaultTimeout(t *testing.T) {
 
 	tx := db.Begin()
 	time.Sleep(3 * time.Second)
-	if err = tx.Find(&User{}).Error; err == nil {
+	if _, err = gorm.G[User](tx).Find(context.Background()); err == nil {
 		t.Errorf("should return error when transaction timeout, got error %v", err)
 	}
+}
+
+func txFirstUserByName(db *gorm.DB, name string) error {
+	_, err := gorm.G[User](db).Where(UserCols.Name.Eq(name)).First(context.Background())
+	return err
 }

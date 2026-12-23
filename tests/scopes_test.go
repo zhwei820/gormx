@@ -2,47 +2,51 @@ package tests_test
 
 import (
 	"context"
+	"regexp"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
 	. "gorm.io/gorm/utils/tests"
 )
 
-func NameIn1And2(d *gorm.DB) *gorm.DB {
-	return d.Where("name in (?)", []string{"ScopeUser1", "ScopeUser2"})
+func NameIn1And2(q gorm.Query[User]) gorm.Query[User] {
+	return q.Where(UserCols.Name.In("ScopeUser1", "ScopeUser2"))
 }
 
-func NameIn2And3(d *gorm.DB) *gorm.DB {
-	return d.Where("name in (?)", []string{"ScopeUser2", "ScopeUser3"})
+func NameIn2And3(q gorm.Query[User]) gorm.Query[User] {
+	return q.Where(UserCols.Name.In("ScopeUser2", "ScopeUser3"))
 }
 
-func NameIn(names []string) func(d *gorm.DB) *gorm.DB {
-	return func(d *gorm.DB) *gorm.DB {
-		return d.Where("name in (?)", names)
+func NameIn(names []string) func(q gorm.Query[User]) gorm.Query[User] {
+	return func(q gorm.Query[User]) gorm.Query[User] {
+		return q.Where(UserCols.Name.In(names...))
 	}
 }
 
 func TestScopes(t *testing.T) {
+	ctx := context.Background()
 	users := []*User{
 		GetUser("ScopeUser1", Config{}),
 		GetUser("ScopeUser2", Config{}),
 		GetUser("ScopeUser3", Config{}),
 	}
 
-	DB.Create(&users)
+	for _, u := range users {
+		gorm.G[User](DB).Create(ctx, u)
+	}
 
-	var users1, users2, users3 []User
-	DB.Scopes(NameIn1And2).Find(&users1)
+	users1, _ := gorm.G[User](DB).Scopes(NameIn1And2).Find(ctx)
 	if len(users1) != 2 {
 		t.Errorf("Should found two users's name in 1, 2, but got %v", len(users1))
 	}
 
-	DB.Scopes(NameIn1And2, NameIn2And3).Find(&users2)
+	users2, _ := gorm.G[User](DB).Scopes(NameIn1And2, NameIn2And3).Find(ctx)
 	if len(users2) != 1 {
 		t.Errorf("Should found one user's name is 2, but got %v", len(users2))
 	}
 
-	DB.Scopes(NameIn([]string{users[0].Name, users[2].Name})).Find(&users3)
+	users3, _ := gorm.G[User](DB).Scopes(NameIn([]string{users[0].Name, users[2].Name})).Find(ctx)
 	if len(users3) != 2 {
 		t.Errorf("Should found two users's name in 1, 3, but got %v", len(users3))
 	}
@@ -52,78 +56,98 @@ func TestScopes(t *testing.T) {
 	}).Session(&gorm.Session{})
 
 	db.AutoMigrate(&User{})
-	if db.Find(&User{}).Statement.Table != "custom_table" {
-		t.Errorf("failed to call Scopes")
+	sql := db.ToSQL(func(tx *gorm.DB) *gorm.DB {
+		gorm.G[User](tx).Find(ctx)
+		return tx
+	})
+	if !regexp.MustCompile("FROM .custom_table.").MatchString(sql) {
+		t.Errorf("failed to call Scopes, got %v", sql)
 	}
 
-	result := DB.Scopes(NameIn1And2, func(tx *gorm.DB) *gorm.DB {
-		return tx.Session(&gorm.Session{})
-	}).Find(&users1)
+	customTable := func(q gorm.Query[User]) gorm.Query[User] { return q.Table("custom_table") }
+	sql = DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
+		gorm.G[User](tx).Scopes(customTable).Find(ctx)
+		return tx
+	})
+	if !regexp.MustCompile("FROM .custom_table.").MatchString(sql) {
+		t.Errorf("failed to call typed Scopes, got %v", sql)
+	}
 
-	if result.RowsAffected != 2 {
+	result := gorm.WithResult()
+	users1, _ = gorm.G[User](DB, result).Scopes(NameIn1And2, func(q gorm.Query[User]) gorm.Query[User] {
+		return q
+	}).Find(ctx)
+
+	if result.RowsAffected != 2 || len(users1) != 2 {
 		t.Errorf("Should found two users's name in 1, 2, but got %v", result.RowsAffected)
 	}
 
-	var maxId int64
-	userTable := func(db *gorm.DB) *gorm.DB {
-		return db.WithContext(context.Background()).Table("users")
+	userTable := func(q gorm.Query[User]) gorm.Query[User] {
+		return q.Table("users")
 	}
-	if err := DB.Scopes(userTable).Select("max(id)").Scan(&maxId).Error; err != nil {
+	if _, err := gorm.ScanInto[int64](ctx, gorm.G[User](DB).Scopes(userTable).SelectRaw("max(id)")); err != nil {
 		t.Errorf("select max(id)")
 	}
 }
 
 func TestComplexScopes(t *testing.T) {
+	ctx := context.Background()
+	raw := gorm.SQL[Language]
 	tests := []struct {
 		name     string
-		queryFn  func(tx *gorm.DB) *gorm.DB
+		query    func(q gorm.Query[Language]) gorm.Query[Language]
 		expected string
 	}{
 		{
 			name: "depth_1",
-			queryFn: func(tx *gorm.DB) *gorm.DB {
-				return tx.Scopes(
-					func(d *gorm.DB) *gorm.DB { return d.Where("a = 1") },
-					func(d *gorm.DB) *gorm.DB {
-						return d.Where(DB.Or("b = 2").Or("c = 3"))
+			query: func(q gorm.Query[Language]) gorm.Query[Language] {
+				return q.Scopes(
+					func(d gorm.Query[Language]) gorm.Query[Language] { return d.WhereRaw("a = 1") },
+					func(d gorm.Query[Language]) gorm.Query[Language] {
+						return d.Where(gorm.Or(raw("b = 2"), raw("c = 3")))
 					},
-				).Find(&Language{})
+				)
 			},
 			expected: `SELECT * FROM "languages" WHERE a = 1 AND (b = 2 OR c = 3)`,
 		}, {
 			name: "depth_1_pre_cond",
-			queryFn: func(tx *gorm.DB) *gorm.DB {
-				return tx.Where("z = 0").Scopes(
-					func(d *gorm.DB) *gorm.DB { return d.Where("a = 1") },
-					func(d *gorm.DB) *gorm.DB {
-						return d.Or(DB.Where("b = 2").Or("c = 3"))
+			query: func(q gorm.Query[Language]) gorm.Query[Language] {
+				return q.WhereRaw("z = 0").Scopes(
+					func(d gorm.Query[Language]) gorm.Query[Language] { return d.WhereRaw("a = 1") },
+					func(d gorm.Query[Language]) gorm.Query[Language] {
+						return d.Where(gorm.Or(raw("b = 2"), raw("c = 3")))
 					},
-				).Find(&Language{})
+				)
 			},
-			expected: `SELECT * FROM "languages" WHERE z = 0 AND a = 1 OR (b = 2 OR c = 3)`,
+			expected: `SELECT * FROM "languages" WHERE z = 0 AND a = 1 AND (b = 2 OR c = 3)`,
 		}, {
 			name: "depth_2",
-			queryFn: func(tx *gorm.DB) *gorm.DB {
-				return tx.Scopes(
-					func(d *gorm.DB) *gorm.DB { return d.Model(&Language{}) },
-					func(d *gorm.DB) *gorm.DB {
-						return d.
-							Or(DB.Scopes(
-								func(d *gorm.DB) *gorm.DB { return d.Where("a = 1") },
-								func(d *gorm.DB) *gorm.DB { return d.Where("b = 2") },
-							)).
-							Or("c = 3")
+			query: func(q gorm.Query[Language]) gorm.Query[Language] {
+				return q.Scopes(
+					func(d gorm.Query[Language]) gorm.Query[Language] {
+						return d.Scopes(
+							func(d gorm.Query[Language]) gorm.Query[Language] { return d.WhereRaw("a = 1") },
+							func(d gorm.Query[Language]) gorm.Query[Language] { return d.WhereRaw("b = 2") },
+						)
 					},
-					func(d *gorm.DB) *gorm.DB { return d.Where("d = 4") },
-				).Find(&Language{})
+					func(d gorm.Query[Language]) gorm.Query[Language] { return d.Where(raw("c = 3")) },
+					func(d gorm.Query[Language]) gorm.Query[Language] { return d.WhereRaw("d = 4") },
+				)
 			},
-			expected: `SELECT * FROM "languages" WHERE d = 4 OR c = 3 OR (a = 1 AND b = 2)`,
+			expected: `SELECT * FROM "languages" WHERE a = 1 AND b = 2 AND c = 3 AND d = 4`,
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assertEqualSQL(t, test.expected, DB.ToSQL(test.queryFn))
+			sql := DB.ToSQL(func(tx *gorm.DB) *gorm.DB {
+				test.query(gorm.G[Language](tx).Query).Find(ctx)
+				return tx
+			})
+			sql = strings.NewReplacer("`", `"`, `'`, `"`).Replace(strings.TrimSpace(sql))
+			if sql != test.expected {
+				t.Fatalf("\nexpected: %s\nactually: %s", test.expected, sql)
+			}
 		})
 	}
 }

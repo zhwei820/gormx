@@ -3,6 +3,7 @@ package callbacks
 
 import (
 	"gorm.io/gorm"
+	"gorm.io/gorm/internal/dbapi"
 )
 
 var (
@@ -82,3 +83,6 @@ func RegisterDefaultCallbacks(db *gorm.DB, config *Config) {
 	rawCallback.Register("gorm:raw", RawExec)
 	rawCallback.Clauses = config.QueryClauses
 }
+
+// ops are the *gorm.DB query methods that gorm does not export.
+var ops = dbapi.Get[*gorm.DB]()

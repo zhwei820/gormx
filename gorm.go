@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm/clause"
@@ -16,8 +16,11 @@ import (
 	"gorm.io/gorm/schema"
 )
 
-// for Config.cacheStore store PreparedStmtDB key
-const preparedStmtDBKey = "preparedStmt"
+// cacheStore is shared by every session derived from the same Config.
+type cacheStore struct {
+	schemas      schema.Cache
+	preparedStmt atomic.Pointer[PreparedStmtDB]
+}
 
 // Config GORM config
 type Config struct {
@@ -75,7 +78,7 @@ type Config struct {
 	Plugins map[string]Plugin
 
 	callbacks  *callbacks
-	cacheStore *sync.Map
+	cacheStore *cacheStore
 }
 
 // Apply update config to new config
@@ -196,7 +199,7 @@ func Open(dialector Dialector, opts ...Option) (db *DB, err error) {
 	}
 
 	if config.cacheStore == nil {
-		config.cacheStore = &sync.Map{}
+		config.cacheStore = &cacheStore{}
 	}
 
 	db = &DB{Config: config, clone: 1}
@@ -228,7 +231,7 @@ func Open(dialector Dialector, opts ...Option) (db *DB, err error) {
 
 	if config.PrepareStmt {
 		preparedStmt := NewPreparedStmtDB(db.ConnPool, config.PrepareStmtMaxSize, config.PrepareStmtTTL)
-		db.cacheStore.Store(preparedStmtDBKey, preparedStmt)
+		db.cacheStore.preparedStmt.Store(preparedStmt)
 		db.ConnPool = preparedStmt
 	}
 
@@ -298,13 +301,10 @@ func (db *DB) Session(config *Session) *DB {
 	}
 
 	if config.PrepareStmt {
-		var preparedStmt *PreparedStmtDB
-
-		if v, ok := db.cacheStore.Load(preparedStmtDBKey); ok {
-			preparedStmt = v.(*PreparedStmtDB)
-		} else {
+		preparedStmt := db.cacheStore.preparedStmt.Load()
+		if preparedStmt == nil {
 			preparedStmt = NewPreparedStmtDB(db.ConnPool, db.PrepareStmtMaxSize, db.PrepareStmtTTL)
-			db.cacheStore.Store(preparedStmtDBKey, preparedStmt)
+			db.cacheStore.preparedStmt.Store(preparedStmt)
 		}
 
 		switch t := tx.Statement.ConnPool.(type) {
@@ -373,26 +373,37 @@ func (db *DB) Debug() (tx *DB) {
 }
 
 // Set store value with key into current db instance's context
-func (db *DB) Set(key string, value interface{}) *DB {
+func (db *DB) Set(key string, value any) *DB {
 	tx := db.getInstance()
 	tx.Statement.Settings.Store(key, value)
 	return tx
 }
 
 // Get get value with key from current db instance's context
-func (db *DB) Get(key string) (interface{}, bool) {
+func (db *DB) Get(key string) (any, bool) {
 	return db.Statement.Settings.Load(key)
 }
 
+// GetAs returns the value stored with Set under key, if it exists and has type T.
+func GetAs[T any](db *DB, key string) (T, bool) {
+	v, ok := db.Get(key)
+	if !ok {
+		var zero T
+		return zero, false
+	}
+	t, ok := v.(T)
+	return t, ok
+}
+
 // InstanceSet store value with key into current db instance's context
-func (db *DB) InstanceSet(key string, value interface{}) *DB {
+func (db *DB) InstanceSet(key string, value any) *DB {
 	tx := db.getInstance()
 	tx.Statement.Settings.Store(fmt.Sprintf("%p", tx.Statement)+key, value)
 	return tx
 }
 
 // InstanceGet get value with key from current db instance's context
-func (db *DB) InstanceGet(key string) (interface{}, bool) {
+func (db *DB) InstanceGet(key string) (any, bool) {
 	return db.Statement.Settings.Load(fmt.Sprintf("%p", db.Statement) + key)
 }
 
@@ -456,7 +467,7 @@ func (db *DB) getInstance() *DB {
 				ConnPool:  db.Statement.ConnPool,
 				Context:   db.Statement.Context,
 				Clauses:   map[string]clause.Clause{},
-				Vars:      make([]interface{}, 0, 8),
+				Vars:      make([]any, 0, 8),
 				SkipHooks: db.Statement.SkipHooks,
 			}
 			if db.Config.PropagateUnscoped {
@@ -475,12 +486,12 @@ func (db *DB) getInstance() *DB {
 }
 
 // Expr returns clause.Expr, which can be used to pass SQL expression as params
-func Expr(expr string, args ...interface{}) clause.Expr {
+func Expr(expr string, args ...any) clause.Expr {
 	return clause.Expr{SQL: expr, Vars: args}
 }
 
-// SetupJoinTable setup join table schema
-func (db *DB) SetupJoinTable(model interface{}, field string, joinTable interface{}) error {
+// setupJoinTable setup join table schema
+func (db *DB) setupJoinTable(model any, field string, joinTable any) error {
 	var (
 		tx                      = db.getInstance()
 		stmt                    = tx.Statement

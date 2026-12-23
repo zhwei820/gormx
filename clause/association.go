@@ -16,20 +16,5 @@ type Association struct {
 	Type        AssociationOpType // Operation type
 	Conditions  []Expression      // Filter conditions
 	Set         []Assignment      // Assignment operations (for Update and Create)
-	Values      []interface{}     // Values for Create operation
-}
-
-// AssociationAssigner is an interface for association operation providers
-type AssociationAssigner interface {
-	AssociationAssignments() []Association
-}
-
-// Assignments implements the Assigner interface so that AssociationOperation can be used as a Set method parameter
-func (ao Association) Assignments() []Assignment {
-	return []Assignment{}
-}
-
-// AssociationAssignments implements the AssociationAssigner interface
-func (ao Association) AssociationAssignments() []Association {
-	return []Association{ao}
+	Values      []any             // Values for Create operation
 }

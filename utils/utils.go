@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -83,7 +84,7 @@ func CheckTruth(vals ...string) bool {
 	return false
 }
 
-func ToStringKey(values ...interface{}) string {
+func ToStringKey(values ...any) string {
 	results := make([]string, len(values))
 
 	for idx, value := range values {
@@ -110,16 +111,11 @@ func ToStringKey(values ...interface{}) string {
 	return strings.Join(results, "_")
 }
 
-func Contains(elems []string, elem string) bool {
-	for _, e := range elems {
-		if elem == e {
-			return true
-		}
-	}
-	return false
+func Contains[T comparable](elems []T, elem T) bool {
+	return slices.Contains(elems, elem)
 }
 
-func AssertEqual(x, y interface{}) bool {
+func AssertEqual(x, y any) bool {
 	if reflect.DeepEqual(x, y) {
 		return true
 	}
@@ -143,7 +139,7 @@ func AssertEqual(x, y interface{}) bool {
 	return reflect.DeepEqual(x, y)
 }
 
-func ToString(value interface{}) string {
+func ToString(value any) string {
 	switch v := value.(type) {
 	case string:
 		return v

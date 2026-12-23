@@ -48,13 +48,13 @@ func isNumeric(k reflect.Kind) bool {
 }
 
 // ExplainSQL generate SQL string with given parameters, the generated SQL is expected to be used in logger, execute it might introduce a SQL injection vulnerability
-func ExplainSQL(sql string, numericPlaceholder *regexp.Regexp, escaper string, avars ...interface{}) string {
+func ExplainSQL(sql string, numericPlaceholder *regexp.Regexp, escaper string, avars ...any) string {
 	var (
-		convertParams func(interface{}, int)
+		convertParams func(any, int)
 		vars          = make([]string, len(avars))
 	)
 
-	convertParams = func(v interface{}, idx int) {
+	convertParams = func(v any, idx int) {
 		switch v := v.(type) {
 		case bool:
 			vars[idx] = strconv.FormatBool(v)

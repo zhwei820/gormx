@@ -1,6 +1,7 @@
 package tests_test
 
 import (
+	"context"
 	"testing"
 
 	"gorm.io/gorm"
@@ -8,24 +9,33 @@ import (
 )
 
 func TestUpdateMany2ManyAssociations(t *testing.T) {
+	ctx := context.Background()
 	user := *GetUser("update-many2many", Config{})
 
-	if err := DB.Create(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Create(ctx, &user); err != nil {
 		t.Fatalf("errors happened when create: %v", err)
 	}
 
 	user.Languages = []Language{{Code: "zh-CN", Name: "Chinese"}, {Code: "en", Name: "English"}}
 	for _, lang := range user.Languages {
-		DB.Create(&lang)
+		gorm.G[Language](DB).Create(ctx, &lang)
 	}
 	user.Friends = []*User{{Name: "friend-1"}, {Name: "friend-2"}}
 
-	if err := DB.Save(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Save(ctx, &user); err != nil {
 		t.Fatalf("errors happened when update: %v", err)
 	}
 
-	var user2 User
-	DB.Preload("Languages").Preload("Friends").Find(&user2, "id = ?", user.ID)
+	loadUser := func(t *testing.T) User {
+		t.Helper()
+		u, err := gorm.G[User](DB).Preload(UserCols.LanguagesRel.Preload(), UserCols.FriendsRel.Preload()).Where(UserCols.ID.Eq(user.ID)).First(ctx)
+		if err != nil {
+			t.Fatalf("errors happened when query: %v", err)
+		}
+		return u
+	}
+
+	user2 := loadUser(t)
 	CheckUser(t, user2, user)
 
 	for idx := range user.Friends {
@@ -36,19 +46,17 @@ func TestUpdateMany2ManyAssociations(t *testing.T) {
 		user.Languages[idx].Name += "new"
 	}
 
-	if err := DB.Save(&user).Error; err != nil {
+	if err := gorm.G[User](DB).Save(ctx, &user); err != nil {
 		t.Fatalf("errors happened when update: %v", err)
 	}
 
-	var user3 User
-	DB.Preload("Languages").Preload("Friends").Find(&user3, "id = ?", user.ID)
+	user3 := loadUser(t)
 	CheckUser(t, user2, user3)
 
-	if err := DB.Session(&gorm.Session{FullSaveAssociations: true}).Save(&user).Error; err != nil {
+	if err := gorm.G[User](DB.Session(&gorm.Session{FullSaveAssociations: true})).Save(ctx, &user); err != nil {
 		t.Fatalf("errors happened when update: %v", err)
 	}
 
-	var user4 User
-	DB.Preload("Languages").Preload("Friends").Find(&user4, "id = ?", user.ID)
+	user4 := loadUser(t)
 	CheckUser(t, user4, user)
 }

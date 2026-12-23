@@ -35,7 +35,7 @@ func (DummyDialector) Migrator(*gorm.DB) gorm.Migrator {
 	return nil
 }
 
-func (DummyDialector) BindVarTo(writer clause.Writer, stmt *gorm.Statement, v interface{}) {
+func (DummyDialector) BindVarTo(writer clause.Writer, stmt *gorm.Statement, v any) {
 	writer.WriteByte('?')
 }
 
@@ -87,7 +87,7 @@ func (DummyDialector) QuoteTo(writer clause.Writer, str string) {
 	writer.WriteByte('`')
 }
 
-func (DummyDialector) Explain(sql string, vars ...interface{}) string {
+func (DummyDialector) Explain(sql string, vars ...any) string {
 	return logger.ExplainSQL(sql, nil, `"`, vars...)
 }
 

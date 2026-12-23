@@ -12,14 +12,7 @@ import (
 
 func BeforeDelete(db *gorm.DB) {
 	if db.Error == nil && db.Statement.Schema != nil && !db.Statement.SkipHooks && db.Statement.Schema.BeforeDelete {
-		callMethod(db, func(value interface{}, tx *gorm.DB) bool {
-			if i, ok := value.(BeforeDeleteInterface); ok {
-				db.AddError(i.BeforeDelete(tx))
-				return true
-			}
-
-			return false
-		})
+		callHooks(db, hook(true, BeforeDeleteInterface.BeforeDelete))
 	}
 }
 
@@ -44,10 +37,10 @@ func DeleteBeforeAssociations(db *gorm.DB) {
 			case schema.HasOne, schema.HasMany:
 				queryConds := rel.ToQueryConditions(db.Statement.Context, db.Statement.ReflectValue)
 				modelValue := reflect.New(rel.FieldSchema.ModelType).Interface()
-				tx := db.Session(&gorm.Session{NewDB: true}).Model(modelValue)
+				tx := ops.Model(db.Session(&gorm.Session{NewDB: true}), modelValue)
 				withoutConditions := false
 				if db.Statement.Unscoped {
-					tx = tx.Unscoped()
+					tx = ops.Unscoped(tx)
 				}
 
 				if len(db.Statement.Selects) > 0 {
@@ -61,7 +54,7 @@ func DeleteBeforeAssociations(db *gorm.DB) {
 					}
 
 					if len(selects) > 0 {
-						tx = tx.Select(selects)
+						tx = ops.Select(tx, selects)
 					}
 				}
 
@@ -72,7 +65,7 @@ func DeleteBeforeAssociations(db *gorm.DB) {
 					}
 				}
 
-				if !withoutConditions && db.AddError(tx.Clauses(clause.Where{Exprs: queryConds}).Delete(modelValue).Error) != nil {
+				if !withoutConditions && db.AddError(ops.Delete(tx.Clauses(clause.Where{Exprs: queryConds}), modelValue).Error) != nil {
 					return
 				}
 			case schema.Many2Many:
@@ -82,7 +75,7 @@ func DeleteBeforeAssociations(db *gorm.DB) {
 					relForeignKeys = make([]string, 0, len(rel.References))
 					modelValue     = reflect.New(rel.JoinTable.ModelType).Interface()
 					table          = rel.JoinTable.Table
-					tx             = db.Session(&gorm.Session{NewDB: true}).Model(modelValue).Table(table)
+					tx             = ops.Model(db.Session(&gorm.Session{NewDB: true}), modelValue).Table(table)
 				)
 
 				for _, ref := range rel.References {
@@ -101,7 +94,7 @@ func DeleteBeforeAssociations(db *gorm.DB) {
 				column, values := schema.ToQueryValues(table, relForeignKeys, foreignValues)
 				queryConds = append(queryConds, clause.IN{Column: column, Values: values})
 
-				if db.AddError(tx.Clauses(clause.Where{Exprs: queryConds}).Delete(modelValue).Error) != nil {
+				if db.AddError(ops.Delete(tx.Clauses(clause.Where{Exprs: queryConds}), modelValue).Error) != nil {
 					return
 				}
 			}
@@ -189,12 +182,6 @@ func Delete(config *Config) func(db *gorm.DB) {
 
 func AfterDelete(db *gorm.DB) {
 	if db.Error == nil && db.Statement.Schema != nil && !db.Statement.SkipHooks && db.Statement.Schema.AfterDelete {
-		callMethod(db, func(value interface{}, tx *gorm.DB) bool {
-			if i, ok := value.(AfterDeleteInterface); ok {
-				db.AddError(i.AfterDelete(tx))
-				return true
-			}
-			return false
-		})
+		callHooks(db, hook(true, AfterDeleteInterface.AfterDelete))
 	}
 }

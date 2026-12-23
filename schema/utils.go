@@ -11,8 +11,6 @@ import (
 	"gorm.io/gorm/utils"
 )
 
-var embeddedCacheKey = "embedded_cache_store"
-
 func ParseTagSetting(str string, sep string) map[string]string {
 	settings := map[string]string{}
 	names := strings.Split(str, sep)
@@ -105,11 +103,11 @@ func GetRelationsValues(ctx context.Context, reflectValue reflect.Value, rels []
 }
 
 // GetIdentityFieldValuesMap get identity map from fields
-func GetIdentityFieldValuesMap(ctx context.Context, reflectValue reflect.Value, fields []*Field) (map[string][]reflect.Value, [][]interface{}) {
+func GetIdentityFieldValuesMap(ctx context.Context, reflectValue reflect.Value, fields []*Field) (map[string][]reflect.Value, [][]any) {
 	var (
-		results       = [][]interface{}{}
+		results       = [][]any{}
 		dataResults   = map[string][]reflect.Value{}
-		loaded        = map[interface{}]bool{}
+		loaded        = map[any]bool{}
 		notZero, zero bool
 	)
 
@@ -120,7 +118,7 @@ func GetIdentityFieldValuesMap(ctx context.Context, reflectValue reflect.Value, 
 
 	switch reflectValue.Kind() {
 	case reflect.Map:
-		results = [][]interface{}{make([]interface{}, len(fields))}
+		results = [][]any{make([]any, len(fields))}
 		for idx, field := range fields {
 			mapValue := reflectValue.MapIndex(reflect.ValueOf(field.DBName))
 			if mapValue.IsZero() {
@@ -131,7 +129,7 @@ func GetIdentityFieldValuesMap(ctx context.Context, reflectValue reflect.Value, 
 
 		dataResults[utils.ToStringKey(results[0]...)] = []reflect.Value{reflectValue}
 	case reflect.Struct:
-		results = [][]interface{}{make([]interface{}, len(fields))}
+		results = [][]any{make([]any, len(fields))}
 
 		for idx, field := range fields {
 			results[0][idx], zero = field.ValueOf(ctx, reflectValue)
@@ -156,7 +154,7 @@ func GetIdentityFieldValuesMap(ctx context.Context, reflectValue reflect.Value, 
 			}
 			loaded[elemKey] = true
 
-			fieldValues := make([]interface{}, len(fields))
+			fieldValues := make([]any, len(fields))
 			notZero = false
 			for idx, field := range fields {
 				fieldValues[idx], zero = field.ValueOf(ctx, elem)
@@ -179,9 +177,9 @@ func GetIdentityFieldValuesMap(ctx context.Context, reflectValue reflect.Value, 
 }
 
 // GetIdentityFieldValuesMapFromValues get identity map from fields
-func GetIdentityFieldValuesMapFromValues(ctx context.Context, values []interface{}, fields []*Field) (map[string][]reflect.Value, [][]interface{}) {
+func GetIdentityFieldValuesMapFromValues(ctx context.Context, values []any, fields []*Field) (map[string][]reflect.Value, [][]any) {
 	resultsMap := map[string][]reflect.Value{}
-	results := [][]interface{}{}
+	results := [][]any{}
 
 	for _, v := range values {
 		rm, rs := GetIdentityFieldValuesMap(ctx, reflect.Indirect(reflect.ValueOf(v)), fields)
@@ -194,8 +192,8 @@ func GetIdentityFieldValuesMapFromValues(ctx context.Context, values []interface
 }
 
 // ToQueryValues to query values
-func ToQueryValues(table string, foreignKeys []string, foreignValues [][]interface{}) (interface{}, []interface{}) {
-	queryValues := make([]interface{}, len(foreignValues))
+func ToQueryValues(table string, foreignKeys []string, foreignValues [][]any) (any, []any) {
+	queryValues := make([]any, len(foreignValues))
 	if len(foreignKeys) == 1 {
 		for idx, r := range foreignValues {
 			queryValues[idx] = r[0]

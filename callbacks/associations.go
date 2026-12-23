@@ -27,7 +27,7 @@ func SaveBeforeAssociations(create bool) func(db *gorm.DB) {
 							pv, _ := ref.PrimaryKey.ValueOf(db.Statement.Context, elem)
 							db.AddError(ref.ForeignKey.Set(db.Statement.Context, obj, pv))
 
-							if dest, ok := db.Statement.Dest.(map[string]interface{}); ok {
+							if dest, ok := db.Statement.Dest.(map[string]any); ok {
 								dest[ref.ForeignKey.DBName] = pv
 								if _, ok := dest[rel.Name]; ok {
 									dest[rel.Name] = elem.Interface()
@@ -66,7 +66,7 @@ func SaveBeforeAssociations(create bool) func(db *gorm.DB) {
 							objs = append(objs, obj)
 							elems = reflect.Append(elems, rv)
 
-							relPrimaryValues := make([]interface{}, 0, len(rel.FieldSchema.PrimaryFields))
+							relPrimaryValues := make([]any, 0, len(rel.FieldSchema.PrimaryFields))
 							for _, pf := range rel.FieldSchema.PrimaryFields {
 								if pfv, ok := pf.ValueOf(db.Statement.Context, rv); !ok {
 									relPrimaryValues = append(relPrimaryValues, pfv)
@@ -214,7 +214,7 @@ func SaveAfterAssociations(create bool) func(db *gorm.DB) {
 								}
 							}
 
-							relPrimaryValues := make([]interface{}, 0, len(rel.FieldSchema.PrimaryFields))
+							relPrimaryValues := make([]any, 0, len(rel.FieldSchema.PrimaryFields))
 							for _, pf := range rel.FieldSchema.PrimaryFields {
 								if pfv, ok := pf.ValueOf(db.Statement.Context, elem); !ok {
 									relPrimaryValues = append(relPrimaryValues, pfv)
@@ -303,7 +303,7 @@ func SaveAfterAssociations(create bool) func(db *gorm.DB) {
 							objs = append(objs, v)
 							elems = reflect.Append(elems, elem)
 
-							relPrimaryValues := make([]interface{}, 0, len(rel.FieldSchema.PrimaryFields))
+							relPrimaryValues := make([]any, 0, len(rel.FieldSchema.PrimaryFields))
 							for _, pf := range rel.FieldSchema.PrimaryFields {
 								if pfv, ok := pf.ValueOf(db.Statement.Context, elem); !ok {
 									relPrimaryValues = append(relPrimaryValues, pfv)
@@ -347,10 +347,10 @@ func SaveAfterAssociations(create bool) func(db *gorm.DB) {
 				}
 
 				if joins.Len() > 0 {
-					db.AddError(db.Session(&gorm.Session{NewDB: true}).Clauses(clause.OnConflict{DoNothing: true}).Session(&gorm.Session{
+					db.AddError(ops.Create(db.Session(&gorm.Session{NewDB: true}).Clauses(clause.OnConflict{DoNothing: true}).Session(&gorm.Session{
 						SkipHooks:                db.Statement.SkipHooks,
 						DisableNestedTransaction: true,
-					}).Create(joins.Interface()).Error)
+					}), joins.Interface()).Error)
 				}
 			}
 		}
@@ -409,7 +409,7 @@ func saveAssociations(db *gorm.DB, rel *schema.Relationship, rValues reflect.Val
 		DisableNestedTransaction: true,
 	})
 
-	db.Statement.Settings.Range(func(k, v interface{}) bool {
+	db.Statement.Settings.Range(func(k string, v any) bool {
 		tx.Statement.Settings.Store(k, v)
 		return true
 	})
@@ -419,16 +419,16 @@ func saveAssociations(db *gorm.DB, rel *schema.Relationship, rValues reflect.Val
 	}
 
 	if len(selects) > 0 {
-		tx = tx.Select(selects)
+		tx = ops.Select(tx, selects)
 	} else if restricted && len(omits) == 0 {
-		tx = tx.Omit(clause.Associations)
+		tx = ops.Omit(tx, clause.Associations)
 	}
 
 	if len(omits) > 0 {
-		tx = tx.Omit(omits...)
+		tx = ops.Omit(tx, omits...)
 	}
 
-	return db.AddError(tx.Create(values).Error)
+	return db.AddError(ops.Create(tx, values).Error)
 }
 
 // check association values has been saved
@@ -437,11 +437,9 @@ func saveAssociations(db *gorm.DB, rel *schema.Relationship, rValues reflect.Val
 var visitMapStoreKey = "gorm:saved_association_map"
 
 func checkAssociationsSaved(db *gorm.DB, values reflect.Value) bool {
-	if visit, ok := db.Get(visitMapStoreKey); ok {
-		if v, ok := visit.(*visitMap); ok {
-			if loadOrStoreVisitMap(v, values) {
-				return true
-			}
+	if _, ok := db.Get(visitMapStoreKey); ok {
+		if v, ok := gorm.GetAs[*visitMap](db, visitMapStoreKey); ok && loadOrStoreVisitMap(v, values) {
+			return true
 		}
 	} else {
 		vistMap := make(visitMap)

@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/internal/syncx"
 	"gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
 	"gorm.io/gorm/utils"
@@ -23,9 +23,9 @@ type Statement struct {
 	*DB
 	TableExpr            *clause.Expr
 	Table                string
-	Model                interface{}
+	Model                any
 	Unscoped             bool
-	Dest                 interface{}
+	Dest                 any
 	ReflectValue         reflect.Value
 	Clauses              map[string]clause.Clause
 	BuildClauses         []string
@@ -34,18 +34,18 @@ type Statement struct {
 	Omits                []string          // omit columns
 	ColumnMapping        map[string]string // map columns
 	Joins                []join
-	Preloads             map[string][]interface{}
-	Settings             sync.Map
+	Preloads             map[string][]any
+	Settings             syncx.Map[string, any]
 	ConnPool             ConnPool
 	Schema               *schema.Schema
 	Context              context.Context
 	RaiseErrorOnNotFound bool
 	SkipHooks            bool
 	SQL                  strings.Builder
-	Vars                 []interface{}
+	Vars                 []any
 	CurDestIndex         int
-	attrs                []interface{}
-	assigns              []interface{}
+	attrs                []any
+	assigns              []any
 	scopes               []func(*DB) *DB
 	Result               *result
 }
@@ -53,7 +53,7 @@ type Statement struct {
 type join struct {
 	Name       string
 	Alias      string
-	Conds      []interface{}
+	Conds      []any
 	On         *clause.Where
 	Selects    []string
 	Omits      []string
@@ -77,12 +77,12 @@ func (stmt *Statement) WriteByte(c byte) error {
 }
 
 // WriteQuoted write quoted value
-func (stmt *Statement) WriteQuoted(value interface{}) {
+func (stmt *Statement) WriteQuoted(value any) {
 	stmt.QuoteTo(&stmt.SQL, value)
 }
 
 // QuoteTo write quoted value to writer
-func (stmt *Statement) QuoteTo(writer clause.Writer, field interface{}) {
+func (stmt *Statement) QuoteTo(writer clause.Writer, field any) {
 	write := func(raw bool, str string) {
 		if raw {
 			writer.WriteString(str)
@@ -165,14 +165,14 @@ func (stmt *Statement) QuoteTo(writer clause.Writer, field interface{}) {
 }
 
 // Quote returns quoted value
-func (stmt *Statement) Quote(field interface{}) string {
+func (stmt *Statement) Quote(field any) string {
 	var builder strings.Builder
 	stmt.QuoteTo(&builder, field)
 	return builder.String()
 }
 
 // AddVar add var
-func (stmt *Statement) AddVar(writer clause.Writer, vars ...interface{}) {
+func (stmt *Statement) AddVar(writer clause.Writer, vars ...any) {
 	for idx, v := range vars {
 		if idx > 0 {
 			writer.WriteByte(',')
@@ -202,7 +202,7 @@ func (stmt *Statement) AddVar(writer clause.Writer, vars ...interface{}) {
 		case []byte:
 			stmt.Vars = append(stmt.Vars, v)
 			stmt.DB.Dialector.BindVarTo(writer, stmt, v)
-		case []interface{}:
+		case []any:
 			if len(v) > 0 {
 				writer.WriteByte('(')
 				stmt.AddVar(writer, v...)
@@ -220,7 +220,7 @@ func (stmt *Statement) AddVar(writer clause.Writer, vars ...interface{}) {
 					sql  = cv.Statement.SQL.String()
 				)
 
-				subdb.Statement.Vars = make([]interface{}, 0, len(vars))
+				subdb.Statement.Vars = make([]any, 0, len(vars))
 				for _, vv := range vars {
 					subdb.Statement.Vars = append(subdb.Statement.Vars, vv)
 					bindvar := strings.Builder{}
@@ -289,7 +289,7 @@ func (stmt *Statement) AddClauseIfNotExists(v clause.Interface) {
 }
 
 // BuildCondition build condition
-func (stmt *Statement) BuildCondition(query interface{}, args ...interface{}) []clause.Expression {
+func (stmt *Statement) BuildCondition(query any, args ...any) []clause.Expression {
 	if s, ok := query.(string); ok {
 		// if it is a number, then treats it as primary key
 		if _, err := strconv.Atoi(s); err != nil {
@@ -319,7 +319,7 @@ func (stmt *Statement) BuildCondition(query interface{}, args ...interface{}) []
 	}
 
 	conds := make([]clause.Expression, 0, 4)
-	args = append([]interface{}{query}, args...)
+	args = append([]any{query}, args...)
 	for idx, arg := range args {
 		if arg == nil {
 			continue
@@ -355,7 +355,7 @@ func (stmt *Statement) BuildCondition(query interface{}, args ...interface{}) []
 					conds = append(conds, cs.Expression)
 				}
 			}
-		case map[interface{}]interface{}:
+		case map[any]any:
 			for i, j := range v {
 				conds = append(conds, clause.Eq{Column: i, Value: j})
 			}
@@ -373,7 +373,7 @@ func (stmt *Statement) BuildCondition(query interface{}, args ...interface{}) []
 				}
 				conds = append(conds, clause.Eq{Column: column, Value: v[key]})
 			}
-		case map[string]interface{}:
+		case map[string]any:
 			keys := make([]string, 0, len(v))
 			for i := range v {
 				keys = append(keys, i)
@@ -395,7 +395,7 @@ func (stmt *Statement) BuildCondition(query interface{}, args ...interface{}) []
 					} else {
 						// optimize reflect value length
 						valueLen := reflectValue.Len()
-						values := make([]interface{}, valueLen)
+						values := make([]any, valueLen)
 						for i := 0; i < valueLen; i++ {
 							values[i] = reflectValue.Index(i).Interface()
 						}
@@ -412,7 +412,7 @@ func (stmt *Statement) BuildCondition(query interface{}, args ...interface{}) []
 				reflectValue = reflectValue.Elem()
 			}
 
-			if s, err := schema.Parse(arg, stmt.DB.cacheStore, stmt.DB.NamingStrategy); err == nil {
+			if s, err := schema.Parse(arg, &stmt.DB.cacheStore.schemas, stmt.DB.NamingStrategy); err == nil {
 				selectedColumns := map[string]bool{}
 				if idx == 0 {
 					for _, v := range args[1:] {
@@ -465,7 +465,7 @@ func (stmt *Statement) BuildCondition(query interface{}, args ...interface{}) []
 					case reflect.Slice, reflect.Array:
 						// optimize reflect value length
 						valueLen := reflectValue.Len()
-						values := make([]interface{}, valueLen)
+						values := make([]any, valueLen)
 						for i := 0; i < valueLen; i++ {
 							values[i] = reflectValue.Index(i).Interface()
 						}
@@ -509,12 +509,12 @@ func (stmt *Statement) Build(clauses ...string) {
 	}
 }
 
-func (stmt *Statement) Parse(value interface{}) (err error) {
+func (stmt *Statement) Parse(value any) (err error) {
 	return stmt.ParseWithSpecialTableName(value, "")
 }
 
-func (stmt *Statement) ParseWithSpecialTableName(value interface{}, specialTableName string) (err error) {
-	if stmt.Schema, err = schema.ParseWithSpecialTableName(value, stmt.DB.cacheStore, stmt.DB.NamingStrategy, specialTableName); err == nil && stmt.Table == "" {
+func (stmt *Statement) ParseWithSpecialTableName(value any, specialTableName string) (err error) {
+	if stmt.Schema, err = schema.ParseWithSpecialTableName(value, &stmt.DB.cacheStore.schemas, stmt.DB.NamingStrategy, specialTableName); err == nil && stmt.Table == "" {
 		if tables := strings.Split(stmt.Schema.Table, "."); len(tables) == 2 {
 			stmt.TableExpr = &clause.Expr{SQL: stmt.Quote(stmt.Schema.Table)}
 			stmt.Table = tables[1]
@@ -539,7 +539,7 @@ func (stmt *Statement) clone() *Statement {
 		Selects:              stmt.Selects,
 		Omits:                stmt.Omits,
 		ColumnMapping:        stmt.ColumnMapping,
-		Preloads:             map[string][]interface{}{},
+		Preloads:             map[string][]any{},
 		ConnPool:             stmt.ConnPool,
 		Schema:               stmt.Schema,
 		Context:              stmt.Context,
@@ -550,7 +550,7 @@ func (stmt *Statement) clone() *Statement {
 
 	if stmt.SQL.Len() > 0 {
 		newStmt.SQL.WriteString(stmt.SQL.String())
-		newStmt.Vars = make([]interface{}, 0, len(stmt.Vars))
+		newStmt.Vars = make([]any, 0, len(stmt.Vars))
 		newStmt.Vars = append(newStmt.Vars, stmt.Vars...)
 	}
 
@@ -572,7 +572,7 @@ func (stmt *Statement) clone() *Statement {
 		copy(newStmt.scopes, stmt.scopes)
 	}
 
-	stmt.Settings.Range(func(k, v interface{}) bool {
+	stmt.Settings.Range(func(k string, v any) bool {
 		newStmt.Settings.Store(k, v)
 		return true
 	})
@@ -584,10 +584,10 @@ func (stmt *Statement) clone() *Statement {
 //
 //	stmt.SetColumn("Name", "jinzhu") // Hooks Method
 //	stmt.SetColumn("Name", "jinzhu", true) // Callbacks Method
-func (stmt *Statement) SetColumn(name string, value interface{}, fromCallbacks ...bool) {
-	if v, ok := stmt.Dest.(map[string]interface{}); ok {
+func (stmt *Statement) SetColumn(name string, value any, fromCallbacks ...bool) {
+	if v, ok := stmt.Dest.(map[string]any); ok {
 		v[name] = value
-	} else if v, ok := stmt.Dest.([]map[string]interface{}); ok {
+	} else if v, ok := stmt.Dest.([]map[string]any); ok {
 		for _, m := range v {
 			m[name] = value
 		}
@@ -651,7 +651,7 @@ func (stmt *Statement) Changed(fields ...string) bool {
 	changed := func(field *schema.Field) bool {
 		fieldValue, _ := field.ValueOf(stmt.Context, modelValue)
 		if v, ok := selectColumns[field.DBName]; (ok && v) || (!ok && !restricted) {
-			if mv, mok := stmt.Dest.(map[string]interface{}); mok {
+			if mv, mok := stmt.Dest.(map[string]any); mok {
 				if fv, ok := mv[field.Name]; ok {
 					return !utils.AssertEqual(fv, fieldValue)
 				} else if fv, ok := mv[field.DBName]; ok {
@@ -662,7 +662,7 @@ func (stmt *Statement) Changed(fields ...string) bool {
 				for destValue.Kind() == reflect.Ptr {
 					destValue = destValue.Elem()
 				}
-				if descSchema, err := schema.Parse(stmt.Dest, stmt.DB.cacheStore, stmt.DB.NamingStrategy); err == nil {
+				if descSchema, err := schema.Parse(stmt.Dest, &stmt.DB.cacheStore.schemas, stmt.DB.NamingStrategy); err == nil {
 					if destField := descSchema.LookUpField(field.DBName); destField != nil {
 						changedValue, zero := destField.ValueOf(stmt.Context, destValue)
 						if v {
