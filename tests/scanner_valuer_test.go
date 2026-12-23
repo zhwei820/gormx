@@ -1,5 +1,3 @@
-//go:build legacy
-
 package tests_test
 
 import (
@@ -21,6 +19,7 @@ import (
 )
 
 func TestScannerValuer(t *testing.T) {
+	ctx := context.Background()
 	DB.Migrator().DropTable(&ScannerValuerStruct{})
 	if err := DB.Migrator().AutoMigrate(&ScannerValuerStruct{}); err != nil {
 		t.Fatalf("no error should happen when migrate scanner, valuer struct, got error %v", err)
@@ -47,15 +46,15 @@ func TestScannerValuer(t *testing.T) {
 		ExampleStructPtr: &ExampleStruct{"name", "value2"},
 	}
 
-	if err := DB.Create(&data).Error; err != nil {
+	if err := gorm.G[ScannerValuerStruct](DB).Create(ctx, &data); err != nil {
 		t.Fatalf("No error should happened when create scanner valuer struct, but got %v", err)
 	}
 
-	var result ScannerValuerStruct
-
-	if err := DB.Find(&result, "id = ?", data.ID).Error; err != nil {
-		t.Fatalf("no error should happen when query scanner, valuer struct, but got %v", err)
+	results, err := gorm.G[ScannerValuerStruct](DB).WhereRaw("id = ?", data.ID).Find(ctx)
+	if err != nil || len(results) != 1 {
+		t.Fatalf("no error should happen when query scanner, valuer struct, but got %v, length: %v", err, len(results))
 	}
+	result := results[0]
 
 	if result.ExampleStructPtr.Val != "value2" {
 		t.Errorf(`ExampleStructPtr.Val should equal to "value2", but got %v`, result.ExampleStructPtr.Val)
@@ -68,6 +67,7 @@ func TestScannerValuer(t *testing.T) {
 }
 
 func TestScannerValuerWithFirstOrCreate(t *testing.T) {
+	ctx := context.Background()
 	DB.Migrator().DropTable(&ScannerValuerStruct{})
 	if err := DB.Migrator().AutoMigrate(&ScannerValuerStruct{}); err != nil {
 		t.Errorf("no error should happen when migrate scanner, valuer struct")
@@ -81,20 +81,22 @@ func TestScannerValuerWithFirstOrCreate(t *testing.T) {
 		ExampleStructPtr: &ExampleStruct{"name", "value2"},
 	}
 
-	var result ScannerValuerStruct
-	tx := DB.Where(data).FirstOrCreate(&result)
+	r := gorm.WithResult()
+	result, err := gorm.G[ScannerValuerStruct](DB, r).Where(gorm.Match(data)).FirstOrCreate(ctx, nil, nil)
 
-	if tx.RowsAffected != 1 {
+	if r.RowsAffected != 1 {
 		t.Errorf("RowsAffected should be 1 after create some record")
 	}
 
-	if tx.Error != nil {
-		t.Errorf("Should not raise any error, but got %v", tx.Error)
+	if err != nil {
+		t.Errorf("Should not raise any error, but got %v", err)
 	}
 
 	AssertObjEqual(t, result, data, "Name", "Gender", "Age")
 
-	if err := DB.Where(data).Assign(ScannerValuerStruct{Age: sql.NullInt64{Int64: 18, Valid: true}}).FirstOrCreate(&result).Error; err != nil {
+	svAge := gorm.Col(func(s *ScannerValuerStruct) *sql.NullInt64 { return &s.Age })
+	result, err = gorm.G[ScannerValuerStruct](DB).Where(gorm.Match(data)).FirstOrCreate(ctx, nil, []gorm.Assign[ScannerValuerStruct]{svAge.Set(sql.NullInt64{Int64: 18, Valid: true})})
+	if err != nil {
 		t.Errorf("Should not raise any error, but got %v", err)
 	}
 
@@ -102,8 +104,8 @@ func TestScannerValuerWithFirstOrCreate(t *testing.T) {
 		t.Errorf("should update age to 18")
 	}
 
-	var result2 ScannerValuerStruct
-	if err := DB.First(&result2, result.ID).Error; err != nil {
+	result2, err := gorm.G[ScannerValuerStruct](DB).Where(gorm.PK[ScannerValuerStruct](result.ID)).First(ctx)
+	if err != nil {
 		t.Errorf("got error %v when query with %v", err, result.ID)
 	}
 
@@ -111,6 +113,8 @@ func TestScannerValuerWithFirstOrCreate(t *testing.T) {
 }
 
 func TestInvalidValuer(t *testing.T) {
+	ctx := context.Background()
+	svPassword := gorm.Col(func(s *ScannerValuerStruct) *EncryptedData { return &s.Password })
 	DB.Migrator().DropTable(&ScannerValuerStruct{})
 	if err := DB.Migrator().AutoMigrate(&ScannerValuerStruct{}); err != nil {
 		t.Errorf("no error should happen when migrate scanner, valuer struct")
@@ -122,20 +126,20 @@ func TestInvalidValuer(t *testing.T) {
 		ExampleStructPtr: &ExampleStruct{"name", "value2"},
 	}
 
-	if err := DB.Create(&data).Error; err == nil {
+	if err := gorm.G[ScannerValuerStruct](DB).Create(ctx, &data); err == nil {
 		t.Errorf("Should failed to create data with invalid data")
 	}
 
 	data.Password = EncryptedData("pass1")
-	if err := DB.Create(&data).Error; err != nil {
+	if err := gorm.G[ScannerValuerStruct](DB).Create(ctx, &data); err != nil {
 		t.Errorf("Should got no error when creating data, but got %v", err)
 	}
 
-	if err := DB.Model(&data).Update("password", EncryptedData("xnewpass")).Error; err == nil {
+	if _, err := gorm.G[ScannerValuerStruct](DB).UpdateObj(ctx, &data, svPassword.Set(EncryptedData("xnewpass"))); err == nil {
 		t.Errorf("Should failed to update data with invalid data")
 	}
 
-	if err := DB.Model(&data).Update("password", EncryptedData("newpass")).Error; err != nil {
+	if _, err := gorm.G[ScannerValuerStruct](DB).UpdateObj(ctx, &data, svPassword.Set(EncryptedData("newpass"))); err != nil {
 		t.Errorf("Should got no error update data with valid data, but got %v", err)
 	}
 
@@ -333,12 +337,17 @@ func TestGORMValuer(t *testing.T) {
 		Point Point
 	}
 
+	ctx := context.Background()
+	pointName := gorm.Col(func(u *UserWithPoint) *string { return &u.Name })
+	pointPoint := gorm.Col(func(u *UserWithPoint) *Point { return &u.Point })
 	dryRunDB := DB.Session(&gorm.Session{DryRun: true})
 
-	stmt := dryRunDB.Create(&UserWithPoint{
+	spy := &stmtSpy{}
+	gorm.G[UserWithPoint](dryRunDB, spy).Create(ctx, &UserWithPoint{
 		Name:  "jinzhu",
 		Point: Point{X: 100, Y: 100},
-	}).Statement
+	})
+	stmt := spy.stmt
 
 	if stmt.SQL.String() == "" || len(stmt.Vars) != 2 {
 		t.Errorf("Failed to generate sql, got %v", stmt.SQL.String())
@@ -352,10 +361,12 @@ func TestGORMValuer(t *testing.T) {
 		t.Errorf("generated vars is not equal, got %v", stmt.Vars)
 	}
 
-	stmt = dryRunDB.Model(UserWithPoint{}).Create(map[string]interface{}{
-		"Name":  "jinzhu",
-		"Point": clause.Expr{SQL: "ST_PointFromText(?)", Vars: []interface{}{"POINT(100 100)"}},
-	}).Statement
+	spy = &stmtSpy{}
+	gorm.G[UserWithPoint](dryRunDB, spy).Set(
+		pointName.Set("jinzhu"),
+		pointPoint.SetExpr("ST_PointFromText(?)", "POINT(100 100)"),
+	).Create(ctx)
+	stmt = spy.stmt
 
 	if !regexp.MustCompile(`INSERT INTO .user_with_points. \(.name.,.point.\) VALUES \(.+,ST_PointFromText\(.+\)\)`).MatchString(stmt.SQL.String()) {
 		t.Errorf("insert with sql.Expr, but got %v", stmt.SQL.String())
@@ -365,10 +376,12 @@ func TestGORMValuer(t *testing.T) {
 		t.Errorf("generated vars is not equal, got %v", stmt.Vars)
 	}
 
-	stmt = dryRunDB.Table("user_with_points").Create(&map[string]interface{}{
+	spy = &stmtSpy{}
+	gorm.G[map[string]interface{}](dryRunDB, spy).Table("user_with_points").Create(ctx, &map[string]interface{}{
 		"Name":  "jinzhu",
 		"Point": clause.Expr{SQL: "ST_PointFromText(?)", Vars: []interface{}{"POINT(100 100)"}},
-	}).Statement
+	})
+	stmt = spy.stmt
 
 	if !regexp.MustCompile(`INSERT INTO .user_with_points. \(.Name.,.Point.\) VALUES \(.+,ST_PointFromText\(.+\)\)`).MatchString(stmt.SQL.String()) {
 		t.Errorf("insert with sql.Expr, but got %v", stmt.SQL.String())
@@ -378,12 +391,14 @@ func TestGORMValuer(t *testing.T) {
 		t.Errorf("generated vars is not equal, got %v", stmt.Vars)
 	}
 
-	stmt = dryRunDB.Session(&gorm.Session{
+	spy = &stmtSpy{}
+	gorm.G[UserWithPoint](dryRunDB.Session(&gorm.Session{
 		AllowGlobalUpdate: true,
-	}).Model(&UserWithPoint{}).Updates(UserWithPoint{
+	}), spy).Updates(ctx, UserWithPoint{
 		Name:  "jinzhu",
 		Point: Point{X: 100, Y: 100},
-	}).Statement
+	})
+	stmt = spy.stmt
 
 	if !regexp.MustCompile(`UPDATE .user_with_points. SET .name.=.+,.point.=ST_PointFromText\(.+\)`).MatchString(stmt.SQL.String()) {
 		t.Errorf("update with sql.Expr, but got %v", stmt.SQL.String())

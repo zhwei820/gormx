@@ -1,5 +1,3 @@
-//go:build legacy
-
 package tests_test
 
 import (
@@ -987,12 +985,12 @@ func TestMigrateSerialColumn(t *testing.T) {
 		t.Errorf("AutoMigrate err:%v", err)
 	}
 
-	DB.Table("events").Save(&Event2{})
-	DB.Table("events").Save(&Event2{})
-	DB.Table("events").Save(&Event2{})
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		gorm.G[Event2](DB).Table("events").Save(ctx, &Event2{})
+	}
 
-	events := make([]*Event, 0)
-	DB.Table("events").Find(&events)
+	events, _ := gorm.G[Event](DB).Table("events").Find(ctx)
 
 	AssertEqual(t, 3, len(events))
 	for _, v := range events {
@@ -1033,15 +1031,18 @@ func TestMigrateAutoIncrement(t *testing.T) {
 		t.Fatalf("AutoMigrate err: %v", err)
 	}
 
+	ctx := context.Background()
+	idCol := gorm.Col(func(s *AutoIncrementStruct) *int64 { return &s.ID })
+
 	const ROWS = 10
 	for idx := 0; idx < ROWS; idx++ {
-		if err := DB.Create(&AutoIncrementStruct{}).Error; err != nil {
+		if err := gorm.G[AutoIncrementStruct](DB).Create(ctx, &AutoIncrementStruct{}); err != nil {
 			t.Fatalf("create auto_increment_struct fail, err: %v", err)
 		}
 	}
 
-	rows := make([]*AutoIncrementStruct, 0, ROWS)
-	if err := DB.Order("id ASC").Find(&rows).Error; err != nil {
+	rows, err := gorm.G[AutoIncrementStruct](DB).Order(idCol.Asc()).Find(ctx)
+	if err != nil {
 		t.Fatalf("find auto_increment_struct fail, err: %v", err)
 	}
 
@@ -1051,12 +1052,12 @@ func TestMigrateAutoIncrement(t *testing.T) {
 	}
 	lastID := ids[len(ids)-1]
 
-	if err := DB.Where("id IN (?)", ids).Delete(&AutoIncrementStruct{}).Error; err != nil {
+	if _, err := gorm.G[AutoIncrementStruct](DB).Where(idCol.In(ids...)).Delete(ctx); err != nil {
 		t.Fatalf("delete auto_increment_struct fail, err: %v", err)
 	}
 
 	newRow := &AutoIncrementStruct{}
-	if err := DB.Create(newRow).Error; err != nil {
+	if err := gorm.G[AutoIncrementStruct](DB).Create(ctx, newRow); err != nil {
 		t.Fatalf("create auto_increment_struct fail, err: %v", err)
 	}
 
@@ -1736,23 +1737,24 @@ func TestMigrateIgnoreRelations(t *testing.T) {
 }
 
 func TestMigrateView(t *testing.T) {
-	DB.Save(GetUser("joins-args-db", Config{Pets: 2}))
+	ctx := context.Background()
+	gorm.G[User](DB).Save(ctx, GetUser("joins-args-db", Config{Pets: 2}))
 
 	if err := DB.Migrator().CreateView("invalid_users_pets",
 		gorm.ViewOption{Query: nil}); err != gorm.ErrSubQueryRequired {
 		t.Fatalf("no view should be created, got %v", err)
 	}
 
-	query := DB.Model(&User{}).
-		Select("users.id as users_id, users.name as users_name, pets.id as pets_id, pets.name as pets_name").
-		Joins("inner join pets on pets.user_id = users.id")
+	// ViewOption.Query is a *gorm.DB, so the typed query is wrapped in Raw
+	query := DB.Raw("?", gorm.G[User](DB).
+		SelectRaw("users.id as users_id, users.name as users_name, pets.id as pets_id, pets.name as pets_name").
+		JoinRaw("inner join pets on pets.user_id = users.id"))
 
 	if err := DB.Migrator().CreateView("users_pets", gorm.ViewOption{Query: query}); err != nil {
 		t.Fatalf("Failed to crate view, got %v", err)
 	}
 
-	var count int64
-	if err := DB.Table("users_pets").Count(&count).Error; err != nil {
+	if _, err := gorm.G[map[string]interface{}](DB).Table("users_pets").Count(ctx); err != nil {
 		t.Fatalf("should found created view")
 	}
 
@@ -1760,7 +1762,7 @@ func TestMigrateView(t *testing.T) {
 		t.Fatalf("Failed to drop view, got %v", err)
 	}
 
-	query = DB.Model(&User{}).Where("age > ?", 20)
+	query = DB.Raw("?", gorm.G[User](DB).Where(UserCols.Age.Gt(20)))
 	if err := DB.Migrator().CreateView("users_view", gorm.ViewOption{Query: query}); err != nil {
 		t.Fatalf("Failed to crate view, got %v", err)
 	}

@@ -1,8 +1,7 @@
-//go:build legacy
-
 package tests_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 )
 
 func TestDefaultValue(t *testing.T) {
+	ctx := context.Background()
 	type Harumph struct {
 		gorm.Model
 		Email   string    `gorm:"not null;index:,unique"`
@@ -28,14 +28,14 @@ func TestDefaultValue(t *testing.T) {
 	}
 
 	harumph := Harumph{Email: "hello@gorm.io"}
-	if err := DB.Create(&harumph).Error; err != nil {
+	if err := gorm.G[Harumph](DB).Create(ctx, &harumph); err != nil {
 		t.Fatalf("Failed to create data with default value, got error: %v", err)
 	} else if harumph.Name != "foo" || harumph.Name2 != "foo" || harumph.Name3 != "" || harumph.Age != 18 || !harumph.Enabled || harumph.Created.Format("20060102") != "20000102" {
 		t.Fatalf("Failed to create data with default value, got: %+v", harumph)
 	}
 
-	var result Harumph
-	if err := DB.First(&result, "email = ?", "hello@gorm.io").Error; err != nil {
+	harumphEmail := gorm.Col(func(h *Harumph) *string { return &h.Email })
+	if result, err := gorm.G[Harumph](DB).Where(harumphEmail.Eq("hello@gorm.io")).First(ctx); err != nil {
 		t.Fatalf("Failed to find created data, got error: %v", err)
 	} else if result.Name != "foo" || result.Name2 != "foo" || result.Name3 != "" || result.Age != 18 || !result.Enabled || result.Created.Format("20060102") != "20000102" {
 		t.Fatalf("Failed to find created data with default data, got %+v", result)
@@ -53,7 +53,7 @@ func TestDefaultValue(t *testing.T) {
 	}
 
 	harumph2 := Harumph2{ID: 2, Email: "hello2@gorm.io"}
-	if err := DB.Table("harumphs").Create(&harumph2).Error; err != nil {
+	if err := gorm.G[Harumph2](DB).Table("harumphs").Create(ctx, &harumph2); err != nil {
 		t.Fatalf("Failed to create data with default value, got error: %v", err)
 	} else if harumph2.ID != 2 || harumph2.Name != "foo" || harumph2.Name2 != "foo" || harumph2.Name3 != "" || harumph2.Age != 18 || !harumph2.Enabled || harumph2.Created.Format("20060102") != "20000102" {
 		t.Fatalf("Failed to create data with default value, got: %+v", harumph2)

@@ -1,11 +1,11 @@
-//go:build legacy
-
 // Package tests_test contains tests for GORM's utility functions and error handling.
 package tests_test
 
 import (
+	"context"
 	"testing"
 
+	"gorm.io/gorm"
 	. "gorm.io/gorm/utils/tests"
 )
 
@@ -13,31 +13,27 @@ func TestExceptionsWithInvalidSql(t *testing.T) {
 	if name := DB.Dialector.Name(); name == "sqlserver" {
 		t.Skip("skip sqlserver due to it will raise data race for invalid sql")
 	}
+	ctx := context.Background()
+	invalid := gorm.G[User](DB).WhereRaw("sdsd.zaaa = ?", "sd;;;aa")
 
-	var columns []string
-	if DB.Where("sdsd.zaaa = ?", "sd;;;aa").Pluck("aaa", &columns).Error == nil {
+	if _, err := gorm.Pluck(ctx, invalid, UserCols.Name); err == nil {
 		t.Errorf("Should got error with invalid SQL")
 	}
 
-	if DB.Model(&User{}).Where("sdsd.zaaa = ?", "sd;;;aa").Pluck("aaa", &columns).Error == nil {
+	if _, err := invalid.Find(ctx); err == nil {
 		t.Errorf("Should got error with invalid SQL")
 	}
 
-	if DB.Where("sdsd.zaaa = ?", "sd;;;aa").Find(&User{}).Error == nil {
-		t.Errorf("Should got error with invalid SQL")
-	}
-
-	var count1, count2 int64
-	DB.Model(&User{}).Count(&count1)
+	count1, _ := gorm.G[User](DB).Count(ctx)
 	if count1 <= 0 {
 		t.Errorf("Should find some users")
 	}
 
-	if DB.Where("name = ?", "jinzhu; delete * from users").First(&User{}).Error == nil {
+	if _, err := gorm.G[User](DB).Where(UserCols.Name.Eq("jinzhu; delete * from users")).First(ctx); err == nil {
 		t.Errorf("Should got error with invalid SQL")
 	}
 
-	DB.Model(&User{}).Count(&count2)
+	count2, _ := gorm.G[User](DB).Count(ctx)
 	if count1 != count2 {
 		t.Errorf("No user should not be deleted by invalid SQL")
 	}

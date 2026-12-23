@@ -1,8 +1,7 @@
-//go:build legacy
-
 package tests_test
 
 import (
+	"context"
 	"testing"
 
 	"gorm.io/gorm"
@@ -24,22 +23,29 @@ func (m *Man) BeforeUpdate(tx *gorm.DB) (err error) {
 }
 
 func TestSubModel(t *testing.T) {
+	ctx := context.Background()
+	manID := gorm.Col(func(m *Man) *int { return &m.ID })
+	manAge := gorm.Col(func(m *Man) *int { return &m.Age })
+
+	// Man is otherwise migrated by TestMigrate; migrate it here so this test does not depend on test order.
+	if err := DB.AutoMigrate(&Man{}); err != nil {
+		t.Fatalf("failed to migrate, got error %v", err)
+	}
+
 	man := Man{Age: 18, Name: "random-name"}
-	if err := DB.Create(&man).Error; err != nil {
+	if err := gorm.G[Man](DB).Create(ctx, &man); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if err := DB.Model(&man).Where("id = ?", man.ID).Updates(struct {
-		Age int
-	}{Age: 20}).Error; err != nil {
+	if _, err := gorm.G[Man](DB).Where(manID.Eq(man.ID)).UpdateObj(ctx, &man, manAge.Set(20)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	var result = struct {
+	result, err := gorm.ScanInto[struct {
 		ID  int
 		Age int
-	}{}
-	if err := DB.Model(&man).Where("id = ?", man.ID).Find(&result).Error; err != nil {
+	}](ctx, gorm.G[Man](DB).Where(manID.Eq(man.ID)))
+	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if result.ID != man.ID || result.Age != 20 {

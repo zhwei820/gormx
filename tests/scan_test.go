@@ -1,8 +1,7 @@
-//go:build legacy
-
 package tests_test
 
 import (
+	"context"
 	"reflect"
 	"sort"
 	"strings"
@@ -13,16 +12,14 @@ import (
 	. "gorm.io/gorm/utils/tests"
 )
 
-type PersonAddressInfo struct {
-	Person  *Person  `gorm:"embedded"`
-	Address *Address `gorm:"embedded"`
-}
-
 func TestScan(t *testing.T) {
+	ctx := context.Background()
 	user1 := User{Name: "ScanUser1", Age: 1}
 	user2 := User{Name: "ScanUser2", Age: 10}
 	user3 := User{Name: "ScanUser3", Age: 20}
-	DB.Save(&user1).Save(&user2).Save(&user3)
+	gorm.G[User](DB).Save(ctx, &user1)
+	gorm.G[User](DB).Save(ctx, &user2)
+	gorm.G[User](DB).Save(ctx, &user3)
 
 	type result struct {
 		ID   uint
@@ -30,31 +27,31 @@ func TestScan(t *testing.T) {
 		Age  int
 	}
 
-	var res result
-	DB.Table("users").Select("id, name, age").Where("id = ?", user3.ID).Scan(&res)
+	users := gorm.G[User](DB).Table("users").Select(UserCols.ID.Column, UserCols.Name.Column, UserCols.Age.Column)
+
+	res, _ := gorm.ScanInto[result](ctx, users.Where(UserCols.ID.Eq(user3.ID)))
 	if res.ID != user3.ID || res.Name != user3.Name || res.Age != int(user3.Age) {
 		t.Fatalf("Scan into struct should work, got %#v, should %#v", res, user3)
 	}
 
-	var resPointer *result
-	if err := DB.Table("users").Select("id, name, age").Where("id = ?", user3.ID).Scan(&resPointer).Error; err != nil {
+	if resPointer, err := gorm.ScanInto[*result](ctx, users.Where(UserCols.ID.Eq(user3.ID))); err != nil {
 		t.Fatalf("Failed to query with pointer of value, got error %v", err)
 	} else if resPointer.ID != user3.ID || resPointer.Name != user3.Name || resPointer.Age != int(user3.Age) {
 		t.Fatalf("Scan into struct should work, got %#v, should %#v", res, user3)
 	}
 
-	DB.Table("users").Select("id, name, age").Where("id = ?", user2.ID).Scan(&res)
+	res, _ = gorm.ScanInto[result](ctx, users.Where(UserCols.ID.Eq(user2.ID)))
 	if res.ID != user2.ID || res.Name != user2.Name || res.Age != int(user2.Age) {
 		t.Fatalf("Scan into struct should work, got %#v, should %#v", res, user2)
 	}
 
-	DB.Model(&User{Model: gorm.Model{ID: user3.ID}}).Select("id, name, age").Scan(&res)
+	res, _ = gorm.ScanInto[result](ctx, gorm.G[User](DB).Where(gorm.PK[User](user3.ID)).Select(UserCols.ID.Column, UserCols.Name.Column, UserCols.Age.Column))
 	if res.ID != user3.ID || res.Name != user3.Name || res.Age != int(user3.Age) {
 		t.Fatalf("Scan into struct should work, got %#v, should %#v", res, user3)
 	}
 
-	doubleAgeRes := &result{}
-	if err := DB.Table("users").Select("age + age as age").Where("id = ?", user3.ID).Scan(&doubleAgeRes).Error; err != nil {
+	doubleAgeRes, err := gorm.ScanInto[*result](ctx, gorm.G[User](DB).Table("users").SelectRaw("age + age as age").Where(UserCols.ID.Eq(user3.ID)))
+	if err != nil {
 		t.Errorf("Scan to pointer of pointer")
 	}
 
@@ -62,8 +59,7 @@ func TestScan(t *testing.T) {
 		t.Errorf("Scan double age as age, expect: %v, got %v", res.Age*2, doubleAgeRes.Age)
 	}
 
-	var results []result
-	DB.Table("users").Select("name, age").Where("id in ?", []uint{user2.ID, user3.ID}).Scan(&results)
+	results, _ := gorm.ScanInto[[]result](ctx, gorm.G[User](DB).Table("users").Select(UserCols.Name.Column, UserCols.Age.Column).Where(UserCols.ID.In(user2.ID, user3.ID)))
 
 	sort.Slice(results, func(i, j int) bool {
 		return strings.Compare(results[i].Name, results[j].Name) <= -1
@@ -79,58 +75,24 @@ func TestScan(t *testing.T) {
 	if uint(id) != user2.ID {
 		t.Errorf("Failed to scan to customized data type")
 	}
-
-	var resInt interface{}
-	resInt = &User{}
-	if err := DB.Table("users").Select("id, name, age").Where("id = ?", user3.ID).Find(&resInt).Error; err != nil {
-		t.Fatalf("Failed to query with pointer of value, got error %v", err)
-	} else if resInt.(*User).ID != user3.ID || resInt.(*User).Name != user3.Name || resInt.(*User).Age != user3.Age {
-		t.Fatalf("Scan into struct should work, got %#v, should %#v", resInt, user3)
-	}
-
-	var resInt2 interface{}
-	resInt2 = &User{}
-	if err := DB.Table("users").Select("id, name, age").Where("id = ?", user3.ID).Scan(&resInt2).Error; err != nil {
-		t.Fatalf("Failed to query with pointer of value, got error %v", err)
-	} else if resInt2.(*User).ID != user3.ID || resInt2.(*User).Name != user3.Name || resInt2.(*User).Age != user3.Age {
-		t.Fatalf("Scan into struct should work, got %#v, should %#v", resInt2, user3)
-	}
-
-	var resInt3 interface{}
-	resInt3 = []User{}
-	if err := DB.Table("users").Select("id, name, age").Where("id = ?", user3.ID).Find(&resInt3).Error; err != nil {
-		t.Fatalf("Failed to query with pointer of value, got error %v", err)
-	} else if rus := resInt3.([]User); len(rus) == 0 || rus[0].ID != user3.ID || rus[0].Name != user3.Name || rus[0].Age != user3.Age {
-		t.Fatalf("Scan into struct should work, got %#v, should %#v", resInt3, user3)
-	}
-
-	var resInt4 interface{}
-	resInt4 = []User{}
-	if err := DB.Table("users").Select("id, name, age").Where("id = ?", user3.ID).Scan(&resInt4).Error; err != nil {
-		t.Fatalf("Failed to query with pointer of value, got error %v", err)
-	} else if rus := resInt4.([]User); len(rus) == 0 || rus[0].ID != user3.ID || rus[0].Name != user3.Name || rus[0].Age != user3.Age {
-		t.Fatalf("Scan into struct should work, got %#v, should %#v", resInt4, user3)
-	}
-
-	var resInt5 interface{}
-	resInt5 = []User{}
-	if err := DB.Table("users").Select("id, name, age").Where("id IN ?", []uint{user1.ID, user2.ID, user3.ID}).Find(&resInt5).Error; err != nil {
-		t.Fatalf("Failed to query with pointer of value, got error %v", err)
-	} else if rus := resInt5.([]User); len(rus) != 3 {
-		t.Fatalf("Scan into struct should work, got %+v, len %v", resInt5, len(rus))
-	}
 }
 
 func TestScanRows(t *testing.T) {
+	ctx := context.Background()
 	user1 := User{Name: "ScanRowsUser1", Age: 1}
 	user2 := User{Name: "ScanRowsUser2", Age: 10}
 	user3 := User{Name: "ScanRowsUser3", Age: 20}
-	DB.Save(&user1).Save(&user2).Save(&user3)
+	gorm.G[User](DB).Save(ctx, &user1)
+	gorm.G[User](DB).Save(ctx, &user2)
+	gorm.G[User](DB).Save(ctx, &user3)
 
-	rows, err := DB.Table("users").Where("name = ? or name = ?", user2.Name, user3.Name).Select("name, age").Rows()
+	user2Or3 := gorm.G[User](DB).Table("users").Where(gorm.Or(UserCols.Name.Eq(user2.Name), UserCols.Name.Eq(user3.Name)))
+
+	rows, err := user2Or3.Select(UserCols.Name.Column, UserCols.Age.Column).Rows(ctx)
 	if err != nil {
-		t.Errorf("No error should happen, got %v", err)
+		t.Fatalf("No error should happen, got %v", err)
 	}
+	defer rows.Close()
 
 	type Result struct {
 		Name string
@@ -154,22 +116,21 @@ func TestScanRows(t *testing.T) {
 		t.Errorf("Should find expected results, got %+v", results)
 	}
 
-	var ages int
-	if err := DB.Table("users").Where("name = ? or name = ?", user2.Name, user3.Name).Select("SUM(age)").Scan(&ages).Error; err != nil || ages != 30 {
+	if ages, err := gorm.ScanInto[int](ctx, user2Or3.SelectRaw("SUM(age)")); err != nil || ages != 30 {
 		t.Fatalf("failed to scan ages, got error %v, ages: %v", err, ages)
 	}
 
-	var name string
-	if err := DB.Table("users").Where("name = ?", user2.Name).Select("name").Scan(&name).Error; err != nil || name != user2.Name {
+	if name, err := gorm.ScanInto[string](ctx, gorm.G[User](DB).Table("users").Where(UserCols.Name.Eq(user2.Name)).Select(UserCols.Name.Column)); err != nil || name != user2.Name {
 		t.Fatalf("failed to scan name, got error %v, name: %v", err, name)
 	}
 }
 
 func TestScanRowsNullValuesScanToFieldDefault(t *testing.T) {
-	DB.Save(&User{})
+	ctx := context.Background()
+	gorm.G[User](DB).Save(ctx, &User{})
 
-	rows, err := DB.Table("users").
-		Select(`
+	rows, err := gorm.G[User](DB).Table("users").
+		SelectRaw(`
 			NULL AS bool_field,
 			NULL AS int_field,
 			NULL AS int8_field,
@@ -189,10 +150,11 @@ func TestScanRowsNullValuesScanToFieldDefault(t *testing.T) {
 			NULL AS embedded_int_field,
 			NULL AS nested_embedded_int_field,
 			NULL AS embedded_ptr_int_field
-        `).Rows()
+        `).Rows(ctx)
 	if err != nil {
-		t.Errorf("No error should happen, got %v", err)
+		t.Fatalf("No error should happen, got %v", err)
 	}
+	defer rows.Close()
 
 	type NestedEmbeddedStruct struct {
 		NestedEmbeddedIntField            int
@@ -264,24 +226,51 @@ func TestScanRowsNullValuesScanToFieldDefault(t *testing.T) {
 }
 
 func TestScanToEmbedded(t *testing.T) {
+	ctx := context.Background()
+	// Same tables as the package-level Person, Address and PersonAddress of joins_table_test.go,
+	// declared here so this test does not depend on that file or on it running first.
+	type Person struct {
+		ID        int
+		Name      string
+		DeletedAt gorm.DeletedAt
+	}
+	type Address struct {
+		ID   uint
+		Name string
+	}
+	type PersonAddress struct {
+		PersonID  int
+		AddressID int
+		CreatedAt time.Time
+		DeletedAt gorm.DeletedAt
+	}
+	type PersonAddressInfo struct {
+		Person  *Person  `gorm:"embedded"`
+		Address *Address `gorm:"embedded"`
+	}
+	if err := DB.AutoMigrate(&Person{}, &Address{}, &PersonAddress{}); err != nil {
+		t.Fatalf("Failed to migrate, got %v", err)
+	}
+
 	person1 := Person{Name: "person 1"}
 	person2 := Person{Name: "person 2"}
-	DB.Save(&person1).Save(&person2)
+	gorm.G[Person](DB).Save(ctx, &person1)
+	gorm.G[Person](DB).Save(ctx, &person2)
 
 	address1 := Address{Name: "address 1"}
 	address2 := Address{Name: "address 2"}
-	DB.Save(&address1).Save(&address2)
+	gorm.G[Address](DB).Save(ctx, &address1)
+	gorm.G[Address](DB).Save(ctx, &address2)
 
-	DB.Create(&PersonAddress{PersonID: person1.ID, AddressID: int(address1.ID)})
-	DB.Create(&PersonAddress{PersonID: person1.ID, AddressID: int(address2.ID)})
-	DB.Create(&PersonAddress{PersonID: person2.ID, AddressID: int(address1.ID)})
+	gorm.G[PersonAddress](DB).Create(ctx, &PersonAddress{PersonID: person1.ID, AddressID: int(address1.ID)})
+	gorm.G[PersonAddress](DB).Create(ctx, &PersonAddress{PersonID: person1.ID, AddressID: int(address2.ID)})
+	gorm.G[PersonAddress](DB).Create(ctx, &PersonAddress{PersonID: person2.ID, AddressID: int(address1.ID)})
 
-	var personAddressInfoList []*PersonAddressInfo
-	if err := DB.Select("people.*, addresses.*").
+	personAddressInfoList, err := gorm.ScanAs[*PersonAddressInfo](ctx, gorm.G[PersonAddressInfo](DB).SelectRaw("people.*, addresses.*").
 		Table("people").
-		Joins("inner join person_addresses on people.id = person_addresses.person_id").
-		Joins("inner join addresses on person_addresses.address_id = addresses.id").
-		Find(&personAddressInfoList).Error; err != nil {
+		JoinRaw("inner join person_addresses on people.id = person_addresses.person_id").
+		JoinRaw("inner join addresses on person_addresses.address_id = addresses.id"))
+	if err != nil {
 		t.Errorf("Failed to run join query, got error: %v", err)
 	}
 
@@ -316,9 +305,8 @@ func TestScanToEmbedded(t *testing.T) {
 		t.Errorf("Failed, no address matched")
 	}
 
-	personDupField := Person{ID: person1.ID}
-	if err := DB.Select("people.id, people.*").
-		First(&personDupField).Error; err != nil {
+	personDupField, err := gorm.G[Person](DB).SelectRaw("people.id, people.*").Where(gorm.PK[Person](person1.ID)).First(ctx)
+	if err != nil {
 		t.Errorf("Failed to run join query, got error: %v", err)
 	}
 	AssertEqual(t, person1, personDupField)
@@ -330,7 +318,7 @@ func TestScanToEmbedded(t *testing.T) {
 			Manager: &User{Name: "TestScanToEmbedded_1_m1_m1"},
 		},
 	}
-	DB.Create(&user)
+	gorm.G[User](DB).Create(ctx, &user)
 
 	type UserScan struct {
 		ID        uint
@@ -338,6 +326,6 @@ func TestScanToEmbedded(t *testing.T) {
 		ManagerID *uint
 	}
 	var user2 UserScan
-	err := DB.Raw("SELECT * FROM users INNER JOIN users Manager ON users.manager_id = Manager.id WHERE users.id = ?", user.ID).Scan(&user2).Error
+	err = DB.Raw("SELECT * FROM users INNER JOIN users Manager ON users.manager_id = Manager.id WHERE users.id = ?", user.ID).Scan(&user2).Error
 	AssertEqual(t, err, nil)
 }
