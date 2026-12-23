@@ -704,12 +704,11 @@ func TestSave(t *testing.T) {
 }
 
 func TestSaveUnscoped(t *testing.T) {
-	t.Skip("TODO(api): Save is only on Entry and Unscoped returns a Query, so there is no typed unscoped Save (old: DB.Unscoped().Save(&user), whose UPDATE has no deleted_at condition)")
 	ctx := context.Background()
 	user := *GetUser("save_unscoped", Config{})
 	gorm.G[User](DB).Create(ctx, &user)
 
-	sql := dryRunLastSQL(func(tx *gorm.DB) { gorm.G[User](tx).Save(ctx, &user) }) // should be an unscoped Save
+	sql := dryRunLastSQL(func(tx *gorm.DB) { gorm.G[User](tx).Unscoped().Save(ctx, &user) })
 	if !regexp.MustCompile(`WHERE .id. = [^ ]+$`).MatchString(sql) {
 		t.Fatalf("invalid updating SQL, got %v", sql)
 	}
@@ -761,7 +760,6 @@ func TestSaveWithPrimaryValue(t *testing.T) {
 
 // only sqlite, postgres, gaussdb, sqlserver support returning
 func TestUpdateReturning(t *testing.T) {
-	t.Skip("TODO(api): Query.Update / Set(...).Update discard the rows of clause.Returning{}; there is no typed way to update matching rows and get them back as []M (old: Model(&results).Where(...).Clauses(clause.Returning{}).Update(\"age\", 88))")
 	if DB.Dialector.Name() != "sqlite" && DB.Dialector.Name() != "postgres" && DB.Dialector.Name() != "gaussdb" && DB.Dialector.Name() != "sqlserver" {
 		return
 	}
@@ -774,8 +772,10 @@ func TestUpdateReturning(t *testing.T) {
 	}
 	gorm.G[User](DB).CreateInBatches(ctx, &users, len(users))
 
-	var results []User // should receive the updated rows
-	gorm.G[User](DB).Where(UserCols.Name.In(users[0].Name, users[1].Name)).Clauses(clause.Returning{}).Update(ctx, UserCols.Age.Set(88))
+	results, err := gorm.G[User](DB).Where(UserCols.Name.In(users[0].Name, users[1].Name)).UpdateReturning(ctx, UserCols.Age.Set(88))
+	if err != nil {
+		t.Fatalf("update returning: %v", err)
+	}
 	if len(results) != 2 || results[0].Age != 88 || results[1].Age != 88 {
 		t.Fatalf("failed to return updated data, got %v", results)
 	}

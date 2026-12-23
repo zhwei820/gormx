@@ -260,7 +260,6 @@ func TestDeleteSliceWithAssociations(t *testing.T) {
 
 // only sqlite, postgres, gaussdb, sqlserver support returning
 func TestSoftDeleteReturning(t *testing.T) {
-	t.Skip("TODO(api): Query.Delete discards the rows of clause.Returning{}; there is no typed way to delete matching rows and get them back as []M (old: Where(...).Clauses(clause.Returning{}).Delete(&results))")
 	if DB.Dialector.Name() != "sqlite" && DB.Dialector.Name() != "postgres" && DB.Dialector.Name() != "gaussdb" && DB.Dialector.Name() != "sqlserver" {
 		return
 	}
@@ -273,8 +272,10 @@ func TestSoftDeleteReturning(t *testing.T) {
 	}
 	gorm.G[User](DB).CreateInBatches(ctx, &users, len(users))
 
-	var results []User // should receive the deleted rows
-	gorm.G[User](DB).Where(UserCols.Name.In(users[0].Name, users[1].Name)).Clauses(clause.Returning{}).Delete(ctx)
+	results, err := gorm.G[User](DB).Where(UserCols.Name.In(users[0].Name, users[1].Name)).DeleteReturning(ctx)
+	if err != nil {
+		t.Fatalf("soft delete returning: %v", err)
+	}
 	if len(results) != 2 {
 		t.Errorf("failed to return delete data, got %v", results)
 	}
@@ -286,7 +287,6 @@ func TestSoftDeleteReturning(t *testing.T) {
 }
 
 func TestDeleteReturning(t *testing.T) {
-	t.Skip("TODO(api): Query.Delete discards the rows of clause.Returning{}; there is no typed way to delete matching rows and get them back as []M (old: Where(...).Clauses(clause.Returning{}).Delete(&results))")
 	if DB.Dialector.Name() != "sqlite" && DB.Dialector.Name() != "postgres" && DB.Dialector.Name() != "gaussdb" && DB.Dialector.Name() != "sqlserver" {
 		return
 	}
@@ -299,8 +299,10 @@ func TestDeleteReturning(t *testing.T) {
 	}
 	gorm.G[Company](DB).CreateInBatches(ctx, &companies, len(companies))
 
-	var results []Company // should receive the deleted rows
-	gorm.G[Company](DB).Where(CompanyCols.Name.In(companies[0].Name, companies[1].Name)).Clauses(clause.Returning{}).Delete(ctx)
+	results, err := gorm.G[Company](DB).Where(CompanyCols.Name.In(companies[0].Name, companies[1].Name)).DeleteReturning(ctx)
+	if err != nil {
+		t.Fatalf("delete returning: %v", err)
+	}
 	if len(results) != 2 {
 		t.Errorf("failed to return delete data, got %v", results)
 	}

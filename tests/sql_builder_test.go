@@ -545,7 +545,6 @@ func TestToSQL(t *testing.T) {
 }
 
 func TestToSQLSkipHooks(t *testing.T) {
-	t.Skip("TODO(api): DB.ToSQL returns an empty string for typed queries using SkipHooks: SkipHooks runs Session(SkipHooks), which clones the statement, so the SQL is never written to the ToSQL tx")
 	ctx := context.Background()
 
 	// UpdateColumn

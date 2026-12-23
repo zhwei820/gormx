@@ -141,21 +141,30 @@ func TestPreloadWithConds(t *testing.T) {
 
 	CheckUser(t, users2[0], users[0])
 
-	t.Run("table alias", func(t *testing.T) {
-		t.Skip("TODO(api): PreloadQuery has no Table/SelectRaw, so Preload(\"Account\", tx.Table(\"accounts AS a\").Select(\"a.*\")) cannot be expressed")
+	users3, err := gorm.G[User](DB).Preload(UserCols.AccountRel.Preload(func(p gorm.PreloadQuery[Account]) gorm.PreloadQuery[Account] {
+		return p.Table("accounts AS a").SelectRaw("a.*")
+	})).Where(UserCols.ID.In(userIDs...)).Find(ctx)
+	if err != nil {
+		t.Errorf("failed to query, got error %v", err)
+	}
+	sort.Slice(users3, func(i, j int) bool {
+		return users3[i].ID < users3[j].ID
 	})
 
-	// users2[0] is the same row the old code reached through users3[0] (both are users[0] with its account loaded)
-	gorm.G[Account](DB).DeleteObj(ctx, &users2[0].Account)
+	for i, u := range users3 {
+		CheckUser(t, u, users[i])
+	}
 
-	if user4, err := gorm.G[User](DB).PreloadAll().Where(UserCols.ID.Eq(users2[0].ID)).Take(ctx); err != nil || user4.Account.ID != 0 {
+	gorm.G[Account](DB).DeleteObj(ctx, &users3[0].Account)
+
+	if user4, err := gorm.G[User](DB).PreloadAll().Where(UserCols.ID.Eq(users3[0].ID)).Take(ctx); err != nil || user4.Account.ID != 0 {
 		t.Errorf("failed to query, got error %v, account: %#v", err, user4.Account)
 	}
 
 	unscopedAll := gorm.RelNamed[User, any](clause.Associations).Preload(func(p gorm.PreloadQuery[any]) gorm.PreloadQuery[any] {
 		return p.Unscoped()
 	})
-	if user4, err := gorm.G[User](DB).Preload(unscopedAll).Where(UserCols.ID.Eq(users2[0].ID)).Take(ctx); err != nil || user4.Account.ID == 0 {
+	if user4, err := gorm.G[User](DB).Preload(unscopedAll).Where(UserCols.ID.Eq(users3[0].ID)).Take(ctx); err != nil || user4.Account.ID == 0 {
 		t.Errorf("failed to query, got error %v, account: %#v", err, user4.Account)
 	}
 }

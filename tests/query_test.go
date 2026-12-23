@@ -1118,7 +1118,6 @@ func TestOrder(t *testing.T) {
 }
 
 func TestOrderRawWithArgs(t *testing.T) {
-	t.Skip("TODO(api): Query.OrderRaw with args passes a clause.Expr to DB.Order, which ignores anything but string/OrderBy/OrderByColumn, so the ORDER BY is silently dropped")
 	q, spy := dryUsers(&gorm.Session{DryRun: true})
 	q.OrderRaw("FIELD(id,?)", []int{1, 2, 3}).Find(context.Background())
 

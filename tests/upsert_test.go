@@ -353,8 +353,6 @@ func TestFindOrCreate(t *testing.T) {
 	}
 
 	t.Run("AssignAssociations", func(t *testing.T) {
-		t.Skip("TODO(api): FirstOrCreate assigns take only column sets; association operations (UserCols.AccountRel/PetsRel.CreateValues) are silently dropped by firstOr, so the old Assign(User{Account: ..., Pets: ...}).FirstOrCreate that saved associations has no typed equivalent")
-
 		gorm.G[User](DB).Where(gorm.Match(User{Name: "find or create embedded struct"})).FirstOrCreate(ctx, nil, []gorm.Assign[User]{
 			UserCols.Age.Set(44),
 			UserCols.AccountRel.CreateValues(Account{Number: "1231231231"}),

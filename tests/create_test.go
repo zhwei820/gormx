@@ -96,7 +96,6 @@ func TestCreateInBatches(t *testing.T) {
 	r := gorm.WithResult()
 	gorm.G[User](DB, r).CreateInBatches(ctx, &users, 2)
 	t.Run("RowsAffected", func(t *testing.T) {
-		t.Skip("TODO(api): WithResult().RowsAffected after CreateInBatches holds only the last batch's count (2 of 6), not the total that old CreateInBatches(...).RowsAffected returned")
 		if r.RowsAffected != int64(len(users)) {
 			t.Errorf("affected rows should be %v, but got %v", len(users), r.RowsAffected)
 		}
@@ -423,8 +422,6 @@ func TestCreateEmptyStruct(t *testing.T) {
 }
 
 func TestCreateEmptySlice(t *testing.T) {
-	t.Skip("TODO(api): no typed way to create from an empty slice and get gorm.ErrEmptySlice: CreateInBatches(&[]User{}, n) returns nil without running the create callbacks, and Set().Create() with no assignments returns nil (old Create(&[]User{}) and Model(&User{}).Create(&[]map{}) returned ErrEmptySlice)")
-
 	ctx := context.Background()
 	data := []User{}
 	if err := gorm.G[User](DB).CreateInBatches(ctx, &data, 1); err != gorm.ErrEmptySlice {
@@ -601,8 +598,6 @@ func TestCreateNilPointer(t *testing.T) {
 }
 
 func TestFirstOrCreateRowsAffected(t *testing.T) {
-	t.Skip("TODO(api): WithResult().RowsAffected after FirstOrCreate that finds an existing row is 1 (the SELECT's row count), old FirstOrCreate(...).RowsAffected was 0 when nothing was created or updated")
-
 	ctx := context.Background()
 	user := User{Name: "TestFirstOrCreateRowsAffected"}
 
@@ -839,7 +834,6 @@ func TestCreateInBatchesWithReturning(t *testing.T) {
 
 	// RowsAffected must match number of created rows
 	t.Run("RowsAffected", func(t *testing.T) {
-		t.Skip("TODO(api): WithResult().RowsAffected after CreateInBatches holds only the last batch's count (1 of 3), not the total that old Create(...).RowsAffected returned")
 		if r.RowsAffected != int64(len(users)) {
 			t.Errorf("expected RowsAffected = %d, got %d", len(users), r.RowsAffected)
 		}

@@ -70,7 +70,11 @@ func (q Query[M]) withResolver(f func(db *DB, r resolver) *DB) Query[M] {
 
 func (q Query[M]) apply(ctx context.Context) *DB {
 	db := q.db
-	if !db.DryRun {
+	if db.DryRun {
+		// no new session: ToSQL reads the statement of the *DB it passed in
+		db = db.getInstance()
+		db.Statement.Context = ctx
+	} else {
 		db = db.Session(&Session{NewDB: true, Context: ctx}).getInstance()
 	}
 
@@ -128,6 +132,11 @@ func (e Entry[M]) SelectRaw(query string, args ...any) Entry[M] {
 	return Entry[M]{e.Query.SelectRaw(query, args...)}
 }
 
+// Unscoped includes soft-deleted rows; Save and Delete then ignore deleted_at.
+func (e Entry[M]) Unscoped() Entry[M] {
+	return Entry[M]{e.Query.Unscoped()}
+}
+
 // Set prepares a Create or Update from assignments and association operations.
 func (e Entry[M]) Set(sets ...Assign[M]) SetCreateOrUpdate[M] {
 	return SetCreateOrUpdate[M]{q: e.Query, sets: sets}
@@ -137,8 +146,20 @@ func (e Entry[M]) Create(ctx context.Context, r *M) error {
 	return e.apply(ctx).create(r).Error
 }
 
+// CreateInBatches creates *r batchSize rows per INSERT; WithResult gets the total rows affected.
 func (e Entry[M]) CreateInBatches(ctx context.Context, r *[]M, batchSize int) error {
-	return e.apply(ctx).createInBatches(r, batchSize).Error
+	if len(*r) == 0 {
+		return ErrEmptySlice
+	}
+	return syncResult(e.apply(ctx).createInBatches(r, batchSize)).Error
+}
+
+// syncResult copies the final RowsAffected of an operation made of several statements into WithResult.
+func syncResult(db *DB) *DB {
+	if db.Statement.Result != nil && db.Error == nil {
+		db.Statement.Result.RowsAffected = db.RowsAffected
+	}
+	return db
 }
 
 // Save updates every field of r by primary key, or creates r when it has none.
@@ -219,7 +240,7 @@ func (q Query[M]) OrderRaw(sql string, args ...any) Query[M] {
 		if len(args) == 0 {
 			return db.order(sql)
 		}
-		return db.order(clause.Expr{SQL: sql, Vars: args, WithoutParentheses: true})
+		return db.Clauses(clause.OrderBy{Expression: clause.Expr{SQL: sql, Vars: args, WithoutParentheses: true}})
 	})
 }
 
@@ -312,9 +333,9 @@ func (q Query[M]) Unscoped() Query[M] {
 // SkipHooks skips model hooks and automatic update time tracking.
 func (q Query[M]) SkipHooks() Query[M] {
 	return q.with(func(db *DB) *DB {
-		tx := db.Session(&Session{SkipHooks: true})
-		tx.Statement.SkipHooks = true
-		return tx
+		db = db.getInstance()
+		db.Statement.SkipHooks = true
+		return db
 	})
 }
 
@@ -356,6 +377,36 @@ func (q Query[M]) PreloadAll() Query[M] {
 func (q Query[M]) Delete(ctx context.Context) (rowsAffected int, err error) {
 	res := q.apply(ctx).delete(new(M))
 	return int(res.RowsAffected), res.Error
+}
+
+// DeleteReturning deletes matching rows and returns them, on databases that support RETURNING.
+// Pass clause.Returning{Columns: ...} to G or Clauses to return only some columns.
+func (q Query[M]) DeleteReturning(ctx context.Context) ([]M, error) {
+	var out []M
+	err := withReturning(q.apply(ctx).model(new(M))).delete(&out).Error
+	return out, err
+}
+
+// UpdateReturning sets columns on matching rows and returns the updated rows, on databases that support RETURNING.
+func (q Query[M]) UpdateReturning(ctx context.Context, sets ...Assign[M]) ([]M, error) {
+	var out []M
+	db := q.apply(ctx)
+	assigns, assocOps := assignments(resolver{db: db, main: reflect.TypeFor[M]()}, sets)
+	if len(assocOps) > 0 {
+		return nil, errors.New("gorm: UpdateReturning does not take association operations")
+	}
+	if db.Error != nil {
+		return nil, db.Error
+	}
+	err := withReturning(db.model(&out)).updates(assignMap(assigns)).Error
+	return out, err
+}
+
+func withReturning(db *DB) *DB {
+	if _, ok := db.Statement.Clauses["RETURNING"]; ok {
+		return db
+	}
+	return db.Clauses(clause.Returning{})
 }
 
 // Update sets columns on matching rows, runs update hooks on a zero M and tracks update time.
@@ -416,32 +467,64 @@ func (q Query[M]) Set(sets ...Assign[M]) SetUpdate[M] {
 }
 
 // FirstOrInit returns the first match, or a new M built from the equality conditions and attrs.
-// assigns are applied in both cases; nothing is written.
+// assigns are applied in both cases; nothing is written, so association operations are refused.
 func (q Query[M]) FirstOrInit(ctx context.Context, attrs, assigns []Assign[M]) (M, error) {
 	var out M
 	db := q.apply(ctx)
-	err := firstOr(db, attrs, assigns).firstOrInit(&out).Error
+	db, assocOps := firstOr(db, attrs, assigns)
+	if len(assocOps) > 0 {
+		return out, errors.New("gorm: FirstOrInit does not take association operations")
+	}
+	err := db.firstOrInit(&out).Error
 	return out, err
 }
 
 // FirstOrCreate returns the first match, or creates one from the equality conditions and attrs.
-// When a match exists and assigns are given, they are saved to it.
+// assigns are saved to the record in both cases, association operations included.
+// WithResult gets the rows created or updated: 0 when a match needed no change.
 func (q Query[M]) FirstOrCreate(ctx context.Context, attrs, assigns []Assign[M]) (M, error) {
 	var out M
 	db := q.apply(ctx)
-	err := firstOr(db, attrs, assigns).firstOrCreate(&out).Error
-	return out, err
+	db, assocOps := firstOr(db, attrs, assigns)
+	if err := syncResult(db.firstOrCreate(&out)).Error; err != nil || len(assocOps) == 0 {
+		return out, err
+	}
+	owner := Query[M]{db: q.db}.with(func(tx *DB) *DB { return tx.model(&out).where(primaryKeyConds(tx, &out)) })
+	for _, op := range assocOps {
+		if err := runAssociationOp(ctx, owner, op); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
-func firstOr[M any](db *DB, attrs, assigns []Assign[M]) *DB {
+func firstOr[M any](db *DB, attrs, assigns []Assign[M]) (*DB, []clause.Association) {
 	r := resolver{db: db, main: reflect.TypeFor[M]()}
-	if a, _ := assignments(r, attrs); len(a) > 0 {
+	a, attrOps := assignments(r, attrs)
+	if len(a) > 0 {
 		db = db.attrs(assignMap(a))
 	}
-	if a, _ := assignments(r, assigns); len(a) > 0 {
+	a, assignOps := assignments(r, assigns)
+	if len(a) > 0 {
 		db = db.assign(assignMap(a))
 	}
-	return db
+	return db, append(attrOps, assignOps...)
+}
+
+// primaryKeyConds matches obj by its primary key.
+func primaryKeyConds[M any](db *DB, obj *M) clause.Expression {
+	sch, err := db.schemaOf(reflect.TypeFor[M]())
+	if err != nil {
+		db.AddError(err)
+		return clause.And()
+	}
+	rv := reflect.ValueOf(obj).Elem()
+	exprs := make([]clause.Expression, 0, len(sch.PrimaryFields))
+	for _, f := range sch.PrimaryFields {
+		v, _ := f.ValueOf(db.Statement.Context, rv)
+		exprs = append(exprs, clause.Eq{Column: clause.Column{Table: clause.CurrentTable, Name: f.DBName}, Value: v})
+	}
+	return clause.And(exprs...)
 }
 
 func (q Query[M]) Build(builder clause.Builder) {
@@ -594,6 +677,9 @@ func (s SetCreateOrUpdate[M]) Create(ctx context.Context) error {
 	}
 	if len(assigns) > 0 {
 		return db.model(new(M)).create(assignMap(assigns)).Error
+	}
+	if len(assocOps) == 0 {
+		return ErrEmptySlice
 	}
 	return nil
 }
@@ -841,6 +927,16 @@ func (p PreloadQuery[R]) Limit(limit int) PreloadQuery[R] {
 
 func (p PreloadQuery[R]) Offset(offset int) PreloadQuery[R] {
 	return p.with(func(db *DB, _ resolver) *DB { return db.offset(offset) })
+}
+
+// Table loads from the named table or alias, e.g. Table("accounts AS a").
+func (p PreloadQuery[R]) Table(name string) PreloadQuery[R] {
+	return p.with(func(db *DB, _ resolver) *DB { return db.Table(name) })
+}
+
+// SelectRaw selects by SQL, e.g. SelectRaw("a.*").
+func (p PreloadQuery[R]) SelectRaw(query string, args ...any) PreloadQuery[R] {
+	return p.with(func(db *DB, _ resolver) *DB { return db.selectFields(query, args...) })
 }
 
 func (p PreloadQuery[R]) Unscoped() PreloadQuery[R] {
